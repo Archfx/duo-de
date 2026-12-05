@@ -29,8 +29,9 @@ Check with `adb shell dumpsys window containers | grep -E 'Panel0|Panel1'`.
 
 - `platform_frameworks_base/0006-0008`: consumer fan out, `DuoPanelGeometry`, and
   the policy itself (`DuoDisplayAreaPolicyProvider`, one DisplayArea group per screen).
-- `platform_frameworks_base/0014-0026`: moving and spanning running apps, launch
-  on the tapped screen, keyboard placement, recents and Home per screen.
+- `platform_frameworks_base/0014-0028`: moving and spanning running apps, launch
+  on the tapped screen, keyboard placement, recents and Home per screen (also with
+  another home app, such as Microsoft Launcher).
 - `platform_packages_apps_Launcher3/0005-0017`: hinge-aware Launcher3, gestures on
   the screen they start on, and the drag to span or move an app.
 - `device_phh_treble/0019`: the pen menu stays on one screen.
