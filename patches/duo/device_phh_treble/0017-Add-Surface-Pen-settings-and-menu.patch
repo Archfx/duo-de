@@ -1,0 +1,744 @@
+From f18b6ed2f99a013b546928a6907c7b81f19d069e Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 5 Dec 2026 15:45:45 +0000
+Subject: [PATCH] feat(pen): add Duo 2 settings and pen menu
+
+---
+ base.mk                                            |   1 +
+ surface-pen/Android.bp                             |   9 +
+ surface-pen/AndroidManifest.xml                    |  29 ++
+ surface-pen/res/drawable/ic_pen.xml                |   4 +
+ surface-pen/res/values/strings.xml                 |   4 +
+ surface-pen/src/com/duode/pen/BootReceiver.java    |  22 ++
+ surface-pen/src/com/duode/pen/PenActions.java      |  35 +++
+ .../src/com/duode/pen/PenSettingsActivity.java     | 149 ++++++++++
+ surface-pen/src/com/duode/pen/PenState.java        | 313 +++++++++++++++++++++
+ .../src/com/duode/pen/ShortcutActivity.java        |  93 ++++++
+ 10 files changed, 659 insertions(+)
+
+diff --git a/base.mk b/base.mk
+index 2ff52b5..a55583e 100644
+--- a/base.mk
++++ b/base.mk
+@@ -269,6 +269,7 @@ PRODUCT_COPY_FILES += \
+ 	device/phh/treble/files/com.microsoft.surface.duo_experience.xml:system/etc/permissions/com.microsoft.surface.duo_experience.xml
+ 
+ PRODUCT_PACKAGES += \
++	DuoPen \
+ 	com.microsoft.device-private \
+ 	com.microsoft.device-private.xml
+ 
+diff --git a/surface-pen/Android.bp b/surface-pen/Android.bp
+new file mode 100644
+index 0000000..b42fdb0
+--- /dev/null
++++ b/surface-pen/Android.bp
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: Apache-2.0
++android_app {
++    name: "DuoPen",
++    srcs: ["src/**/*.java"],
++    resource_dirs: ["res"],
++    certificate: "platform",
++    platform_apis: true,
++    optimize: { enabled: false },
++}
+diff --git a/surface-pen/AndroidManifest.xml b/surface-pen/AndroidManifest.xml
+new file mode 100644
+index 0000000..f87f4dc
+--- /dev/null
++++ b/surface-pen/AndroidManifest.xml
+@@ -0,0 +1,29 @@
++<manifest xmlns:android="http://schemas.android.com/apk/res/android"
++    package="com.duode.pen" android:sharedUserId="android.uid.system">
++    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
++    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
++    <uses-permission android:name="android.permission.STATUS_BAR_SERVICE" />
++    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
++    <application android:label="@string/app_name" android:theme="@android:style/Theme.Material.Settings"
++        android:allowBackup="false" android:supportsRtl="true" android:icon="@drawable/ic_pen">
++        <activity android:name=".PenSettingsActivity" android:exported="true">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++            <intent-filter>
++                <action android:name="com.android.settings.action.IA_SETTINGS" />
++            </intent-filter>
++            <meta-data android:name="com.android.settings.category" android:value="com.android.settings.category.ia.device" />
++            <meta-data android:name="com.android.settings.summary" android:resource="@string/settings_summary" />
++        </activity>
++        <activity android:name=".ShortcutActivity" android:exported="true"
++            android:permission="android.permission.STATUS_BAR_SERVICE"
++            android:theme="@android:style/Theme.Material.Dialog.NoActionBar"
++            android:excludeFromRecents="true" android:finishOnTaskLaunch="true"
++            android:taskAffinity="" android:noHistory="true" />
++        <receiver android:name=".BootReceiver" android:exported="true">
++            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
++        </receiver>
++    </application>
++</manifest>
+diff --git a/surface-pen/res/drawable/ic_pen.xml b/surface-pen/res/drawable/ic_pen.xml
+new file mode 100644
+index 0000000..71561ab
+--- /dev/null
++++ b/surface-pen/res/drawable/ic_pen.xml
+@@ -0,0 +1,4 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#ff808080" android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75zM20.71,7.04a1,1 0,0 0,0 -1.42l-2.34,-2.34a1,1 0,0 0,-1.42 0l-1.83,1.83 3.75,3.75z" />
++</vector>
+diff --git a/surface-pen/res/values/strings.xml b/surface-pen/res/values/strings.xml
+new file mode 100644
+index 0000000..0c8cdb7
+--- /dev/null
++++ b/surface-pen/res/values/strings.xml
+@@ -0,0 +1,4 @@
++<resources>
++    <string name="app_name">Surface Pen</string>
++    <string name="settings_summary">Writing hand, charging and pen shortcuts</string>
++</resources>
+diff --git a/surface-pen/src/com/duode/pen/BootReceiver.java b/surface-pen/src/com/duode/pen/BootReceiver.java
+new file mode 100644
+index 0000000..fe8f8b8
+--- /dev/null
++++ b/surface-pen/src/com/duode/pen/BootReceiver.java
+@@ -0,0 +1,22 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++package com.duode.pen;
++
++import android.content.BroadcastReceiver;
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.Intent;
++import android.content.pm.PackageManager;
++
++public final class BootReceiver extends BroadcastReceiver {
++    @Override public void onReceive(Context context, Intent intent) {
++        if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
++        boolean duo = PenState.isDuo2();
++        context.getPackageManager().setComponentEnabledSetting(
++                new ComponentName(context, PenSettingsActivity.class), duo
++                        ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
++                        : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
++                PackageManager.DONT_KILL_APP);
++        // Global preference: all users see the same hardware state.
++        if (duo) PenState.setCharge(context, PenState.chargeEnabled(context));
++    }
++}
+diff --git a/surface-pen/src/com/duode/pen/PenActions.java b/surface-pen/src/com/duode/pen/PenActions.java
+new file mode 100644
+index 0000000..1141cbd
+--- /dev/null
++++ b/surface-pen/src/com/duode/pen/PenActions.java
+@@ -0,0 +1,35 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++package com.duode.pen;
++
++/** Stable stored action IDs; independent of installed apps and translated labels. */
++public final class PenActions {
++    public static final String OFF = "off", MENU = "menu", SCREENSHOT = "screenshot";
++    public static final String NOTE = "note", ONENOTE = "onenote", OUTLOOK = "outlook";
++    private static final String[] DEFAULT_SLOTS = {ONENOTE, NOTE, SCREENSHOT, OUTLOOK};
++    private PenActions() {}
++
++    public static String defaultGesture(String gesture) {
++        switch (gesture) {
++            case "single": return MENU;
++            case "double": return SCREENSHOT;
++            default: return OFF;
++        }
++    }
++
++    public static String defaultSlot(int slot) {
++        if (slot < 0 || slot >= 4) throw new IllegalArgumentException("Invalid slot");
++        return DEFAULT_SLOTS[slot];
++    }
++
++    public static boolean valid(String action, boolean allowMenu) {
++        if (action == null) return false;
++        if (action.startsWith("app:")) {
++            String component = action.substring(4);
++            int slash = component.indexOf('/');
++            return slash > 0 && slash < component.length() - 1 && !component.contains(" ");
++        }
++        return OFF.equals(action) || SCREENSHOT.equals(action) || NOTE.equals(action)
++                || ONENOTE.equals(action) || OUTLOOK.equals(action)
++                || (allowMenu && MENU.equals(action));
++    }
++}
+diff --git a/surface-pen/src/com/duode/pen/PenSettingsActivity.java b/surface-pen/src/com/duode/pen/PenSettingsActivity.java
+new file mode 100644
+index 0000000..aebda47
+--- /dev/null
++++ b/surface-pen/src/com/duode/pen/PenSettingsActivity.java
+@@ -0,0 +1,149 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++package com.duode.pen;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.content.Intent;
++import android.content.pm.ResolveInfo;
++import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
++import android.widget.Button;
++import android.widget.LinearLayout;
++import android.widget.ScrollView;
++import android.widget.Switch;
++import android.widget.TextView;
++import android.widget.Toast;
++import java.io.File;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.function.Consumer;
++
++public final class PenSettingsActivity extends Activity {
++    private LinearLayout root;
++    private TextView information;
++    private final Handler handler = new Handler(Looper.getMainLooper());
++    private final Runnable refresh = new Runnable() {
++        @Override public void run() {
++            information.setText(PenState.information(PenSettingsActivity.this));
++            handler.postDelayed(this, 3000);
++        }
++    };
++    @Override public void onCreate(Bundle state) {
++        super.onCreate(state);
++        if (!PenState.isDuo2()) { finish(); return; }
++        setTitle("Surface Pen");
++        rebuild();
++    }
++    @Override protected void onResume() {
++        super.onResume();
++        if (information != null) { PenState.startBattery(this); refresh.run(); }
++    }
++    @Override protected void onPause() {
++        super.onPause(); handler.removeCallbacks(refresh);
++        if (information != null) PenState.stopBattery();
++    }
++    private void rebuild() {
++        ScrollView scroll = new ScrollView(this);
++        root = new LinearLayout(this);
++        root.setOrientation(LinearLayout.VERTICAL);
++        int pad = (int) (24 * getResources().getDisplayMetrics().density);
++        root.setPadding(pad, pad, pad, pad);
++        scroll.addView(root);
++        setContentView(scroll);
++        heading("General");
++        button("Writing hand: " + (PenState.left(this) ? "Left" : "Right"), () ->
++            new AlertDialog.Builder(this).setTitle("Writing hand")
++                .setSingleChoiceItems(new String[]{"Left", "Right"}, PenState.left(this) ? 0 : 1,
++                    (dialog, which) -> {
++                        PenState.prefs(this).edit().putBoolean("left", which == 0).apply();
++                        dialog.dismiss(); rebuild();
++                    }).setNegativeButton("Cancel", null).show());
++        text("Choose the side where the pen menu appears.");
++        Switch charge = new Switch(this);
++        charge.setText("Charge pen");
++        charge.setChecked(PenState.chargeEnabled(this));
++        charge.setEnabled(new File(PenState.CHARGER).exists());
++        charge.setOnClickListener(view -> {
++            boolean enabled = charge.isChecked();
++            if (!PenState.setCharge(this, enabled)) {
++                charge.setChecked(PenState.chargeEnabled(this));
++                Toast.makeText(this, "Could not change pen charging", Toast.LENGTH_LONG).show();
++            }
++        });
++        root.addView(charge);
++        text("Automatically charge Surface Slim Pen 2 when attached to a supported charging case.");
++        heading("Pen shortcuts");
++        String[] gestures = {"single", "double", "hold"};
++        String[] titles = {"Single click", "Double click", "Press and hold"};
++        for (int i = 0; i < gestures.length; i++) {
++            String gesture = gestures[i];
++            button(titles[i] + ": " + PenState.label(this, PenState.gesture(this, gesture)),
++                    () -> choose(true, PenState.gesture(this, gesture), action -> {
++                        PenState.prefs(this).edit().putString(gesture, action).apply(); rebuild();
++                    }));
++        }
++        heading("Pen menu");
++        text("Tap a slot to choose an app or action. Touch and hold a slot to change the order.");
++        for (int i = 0; i < 4; i++) {
++            final int slot = i;
++            Button item = button((i + 1) + ". " + PenState.label(this, PenState.slot(this, i)),
++                    () -> choose(false, PenState.slot(this, slot), action -> {
++                        PenState.prefs(this).edit().putString("slot" + slot, action).apply(); rebuild();
++                    }));
++            item.setOnLongClickListener(v -> {
++                String[] positions = {"Move to position 1", "Move to position 2", "Move to position 3", "Move to position 4"};
++                new AlertDialog.Builder(this).setTitle("Reorder pen menu").setItems(positions,
++                        (dialog, target) -> moveSlot(slot, target)).show();
++                return true;
++            });
++        }
++        heading("Pen information");
++        information = text(PenState.information(this));
++    }
++    private void moveSlot(int from, int to) {
++        String[] slots = new String[4];
++        for (int i = 0; i < 4; i++) slots[i] = PenState.slot(this, i);
++        String moved = slots[from];
++        if (from < to) System.arraycopy(slots, from + 1, slots, from, to - from);
++        else System.arraycopy(slots, to, slots, to + 1, from - to);
++        slots[to] = moved;
++        android.content.SharedPreferences.Editor editor = PenState.prefs(this).edit();
++        for (int i = 0; i < 4; i++) editor.putString("slot" + i, slots[i]);
++        editor.apply(); rebuild();
++    }
++    private void choose(boolean allowMenu, String selected, Consumer<String> save) {
++        List<String> actions = new ArrayList<>();
++        actions.add(PenActions.OFF);
++        if (allowMenu) actions.add(PenActions.MENU);
++        actions.add(PenActions.SCREENSHOT);
++        actions.add(PenActions.NOTE);
++        actions.add(PenActions.ONENOTE);
++        actions.add(PenActions.OUTLOOK);
++        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
++        List<ResolveInfo> apps = getPackageManager().queryIntentActivities(launcher, 0);
++        apps.sort(new ResolveInfo.DisplayNameComparator(getPackageManager()));
++        for (ResolveInfo app : apps) {
++            if (getPackageName().equals(app.activityInfo.packageName)) continue;
++            String action = "app:" + new android.content.ComponentName(app.activityInfo.packageName,
++                    app.activityInfo.name).flattenToString();
++            if (!actions.contains(action)) actions.add(action);
++        }
++        String[] labels = new String[actions.size()];
++        for (int i = 0; i < labels.length; i++) labels[i] = PenState.label(this, actions.get(i));
++        new AlertDialog.Builder(this).setTitle("Choose an app or action")
++                .setSingleChoiceItems(labels, actions.indexOf(selected), (dialog, which) -> {
++                    save.accept(actions.get(which)); dialog.dismiss();
++                }).setNegativeButton("Cancel", null).show();
++    }
++    private TextView text(String value) {
++        TextView view = new TextView(this);
++        view.setText(value); view.setPadding(0, 12, 0, 12); root.addView(view); return view;
++    }
++    private void heading(String value) { text(value).setTextSize(20); }
++    private Button button(String title, Runnable action) {
++        Button button = new Button(this);
++        button.setText(title); button.setAllCaps(false);
++        button.setOnClickListener(v -> action.run()); root.addView(button); return button;
++    }
++}
+diff --git a/surface-pen/src/com/duode/pen/PenState.java b/surface-pen/src/com/duode/pen/PenState.java
+new file mode 100644
+index 0000000..aa0f207
+--- /dev/null
++++ b/surface-pen/src/com/duode/pen/PenState.java
+@@ -0,0 +1,313 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++package com.duode.pen;
++
++import android.app.Activity;
++import android.bluetooth.BluetoothDevice;
++import android.bluetooth.BluetoothManager;
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.Intent;
++import android.content.SharedPreferences;
++import android.provider.Settings;
++import android.widget.Toast;
++import java.io.File;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.util.Locale;
++
++final class PenState {
++    static final String CHARGER = "/sys/devices/platform/soc/soc:surface_util/ms_pen_charger/ms_pen_charger";
++    static final String CHARGE_SETTING = "duo_pen_charge_enabled";
++    static SharedPreferences prefs(Context c) {
++        return c.getSharedPreferences("pen", Context.MODE_PRIVATE);
++    }
++    static String gesture(Context c, String gesture) {
++        String value = prefs(c).getString(gesture, PenActions.defaultGesture(gesture));
++        return PenActions.valid(value, true) ? value : PenActions.defaultGesture(gesture);
++    }
++    static String slot(Context c, int i) {
++        String value = prefs(c).getString("slot" + i, PenActions.defaultSlot(i));
++        return PenActions.valid(value, false) ? value : PenActions.OFF;
++    }
++    static boolean left(Context c) { return prefs(c).getBoolean("left", false); }
++    static boolean isDuo2() {
++        try {
++            Class<?> props = Class.forName("android.os.SystemProperties");
++            return "surfaceduo2".equals(props.getMethod("get", String.class).invoke(null, "ro.hardware"));
++        } catch (ReflectiveOperationException e) { return false; }
++    }
++    static boolean chargeEnabled(Context c) {
++        return Settings.Global.getInt(c.getContentResolver(), CHARGE_SETTING, 1) == 1;
++    }
++    static boolean setCharge(Context c, boolean enabled) {
++        if (!isDuo2() || !new File(CHARGER).exists()) return false;
++        try (FileOutputStream out = new FileOutputStream(CHARGER, true)) {
++            out.write((enabled ? "1\n" : "0\n").getBytes(StandardCharsets.US_ASCII));
++            Settings.Global.putInt(c.getContentResolver(), CHARGE_SETTING, enabled ? 1 : 0);
++            return true;
++        } catch (IOException | SecurityException e) {
++            android.util.Log.w("DuoPen", "Cannot change pen charging", e);
++            return false;
++        }
++    }
++    private static BatteryReader batteryReader;
++    private static BatteryReader battery(Context context) {
++        if (batteryReader == null) batteryReader = new BatteryReader(context);
++        return batteryReader;
++    }
++    static void startBattery(Context context) { battery(context).start(); }
++    static void stopBattery() { if (batteryReader != null) batteryReader.stop(); }
++    private static boolean connected(BluetoothDevice device) {
++        try { return Boolean.TRUE.equals(device.getClass().getMethod("isConnected").invoke(device)); }
++        catch (ReflectiveOperationException | SecurityException e) { return false; }
++    }
++    private static BluetoothDevice pairedPen(Context c) {
++        BluetoothManager manager = c.getSystemService(BluetoothManager.class);
++        if (manager == null || manager.getAdapter() == null) return null;
++        try {
++            if (!manager.getAdapter().isEnabled()) return null;
++            BluetoothDevice candidate = null;
++            for (BluetoothDevice d : manager.getAdapter().getBondedDevices()) {
++                String name = d.getName();
++                if (name != null && name.toLowerCase(Locale.ROOT).contains("surface")
++                        && name.toLowerCase(Locale.ROOT).contains("pen")) {
++                    if (connected(d)) return d;
++                    if (candidate == null) candidate = d;
++                }
++            }
++            return candidate;
++        } catch (SecurityException e) {
++            android.util.Log.w("DuoPenBattery", "Cannot find paired pen", e);
++            return null;
++        }
++    }
++    static String information(Context c) {
++        if (c.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
++                != android.content.pm.PackageManager.PERMISSION_GRANTED) return "Bluetooth permission unavailable";
++        BatteryReader reader = battery(c);
++        reader.tick();
++        BluetoothDevice d = pairedPen(c);
++        if (d == null) return "No paired Surface Pen available";
++        String name = d.getName();
++        boolean active = reader.connected(d) || connected(d);
++        int reported = reader.level(d);
++        boolean direct = reported >= 0;
++        if (!direct && active) {
++            try { reported = (Integer) d.getClass().getMethod("getBatteryLevel").invoke(d); }
++            catch (ReflectiveOperationException | SecurityException ignored) { }
++        }
++        if (reported >= 0 && reported <= 100) {
++            return name + " · " + (active ? "" : "Last read ") + reported + "%";
++        }
++        return name + " · " + reader.status;
++    }
++    static String label(Context c, String action) {
++        switch (action) {
++            case PenActions.OFF: return "Off";
++            case PenActions.MENU: return "Pen menu";
++            case PenActions.SCREENSHOT: return "Screenshot";
++            case PenActions.NOTE: return "Create a page";
++            case PenActions.ONENOTE: return "OneNote";
++            case PenActions.OUTLOOK: return "Outlook";
++            default:
++                ComponentName component = ComponentName.unflattenFromString(action.substring(4));
++                try { return c.getPackageManager().getActivityInfo(component, 0).loadLabel(c.getPackageManager()).toString(); }
++                catch (android.content.pm.PackageManager.NameNotFoundException e) { return "App unavailable"; }
++        }
++    }
++    static android.graphics.drawable.Drawable icon(Context c, String action) {
++        Intent launch = null;
++        if (PenActions.ONENOTE.equals(action) || PenActions.NOTE.equals(action)) {
++            launch = c.getPackageManager().getLaunchIntentForPackage("com.microsoft.office.onenote");
++        } else if (PenActions.OUTLOOK.equals(action)) {
++            launch = c.getPackageManager().getLaunchIntentForPackage("com.microsoft.office.outlook");
++        } else if (action.startsWith("app:")) {
++            launch = new Intent().setComponent(ComponentName.unflattenFromString(action.substring(4)));
++        }
++        if (launch != null && launch.getComponent() != null) {
++            try { return c.getPackageManager().getActivityIcon(launch.getComponent()); }
++            catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
++        }
++        return c.getDrawable(PenActions.SCREENSHOT.equals(action)
++                ? android.R.drawable.ic_menu_camera : android.R.drawable.ic_menu_edit);
++    }
++    static void run(Activity activity, String action) {
++        if (PenActions.OFF.equals(action)) return;
++        if (PenActions.SCREENSHOT.equals(action)) {
++            activity.sendBroadcast(new Intent("com.duode.pen.SCREENSHOT")
++                    .setPackage("android"));
++            return;
++        }
++        Intent intent = null;
++        if (PenActions.NOTE.equals(action)) {
++            intent = new Intent("android.intent.action.CREATE_NOTE")
++                    .setPackage("com.microsoft.office.onenote");
++        } else if (PenActions.ONENOTE.equals(action) || PenActions.OUTLOOK.equals(action)) {
++            intent = activity.getPackageManager().getLaunchIntentForPackage(
++                    PenActions.ONENOTE.equals(action) ? "com.microsoft.office.onenote" : "com.microsoft.office.outlook");
++        } else if (action.startsWith("app:")) {
++            intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
++                    .setComponent(ComponentName.unflattenFromString(action.substring(4)));
++        }
++        try {
++            if (intent == null) throw new android.content.ActivityNotFoundException();
++            activity.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
++        } catch (android.content.ActivityNotFoundException | SecurityException e) {
++            Toast.makeText(activity, "This app or action is unavailable. Choose another in Surface Pen settings.", Toast.LENGTH_LONG).show();
++        }
++    }
++    /** Own foreground GATT client. Stock 12L reads this same standard Battery Service. */
++    private static final class BatteryReader extends android.bluetooth.BluetoothGattCallback {
++        private static final java.util.UUID SERVICE = java.util.UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
++        private static final java.util.UUID LEVEL = java.util.UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
++        private static final java.util.UUID CCCD = java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
++        private final Context context;
++        private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
++        private android.bluetooth.BluetoothGatt gatt;
++        private android.bluetooth.BluetoothGattCharacteristic characteristic;
++        private BluetoothDevice device;
++        private int users, level = -1;
++        private boolean linked, busy, notificationsAttempted;
++        private long observed, retryAfter;
++        private String status = "Battery unavailable";
++        private final Runnable timeout = () -> fail("Battery request timed out");
++        private final Runnable idleClose = () -> { if (users == 0) close(); };
++        private final Runnable poll = this::read;
++
++        BatteryReader(Context context) { this.context = context.getApplicationContext(); }
++        void start() { users++; handler.removeCallbacks(idleClose); tick(); }
++        void stop() {
++            users = Math.max(0, users - 1);
++            if (users == 0) handler.postDelayed(idleClose, 1000);
++        }
++        void tick() {
++            if (users == 0) return;
++            BluetoothDevice target = pairedPen(context);
++            if (target == null) { close(); return; }
++            if (!target.equals(device)) {
++                close(); device = target; level = -1; observed = 0; retryAfter = 0;
++            }
++            if (gatt != null || now() < retryAfter) return;
++            status = "Connecting to pen…";
++            try {
++                // Connect only to an already bonded pen; no BLE scanning or firmware writes.
++                gatt = target.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE,
++                        BluetoothDevice.PHY_LE_1M_MASK, handler);
++                if (gatt == null) fail("Cannot connect to pen");
++                else armTimeout();
++            } catch (SecurityException | IllegalStateException e) {
++                android.util.Log.w("DuoPenBattery", "Cannot open battery connection", e);
++                fail("Bluetooth access unavailable");
++            }
++        }
++        int level(BluetoothDevice target) {
++            return target.equals(device) && now() - observed < 300_000 ? level : -1;
++        }
++        boolean connected(BluetoothDevice target) { return target.equals(device) && linked; }
++        private long now() { return android.os.SystemClock.elapsedRealtime(); }
++        private void armTimeout() {
++            busy = true; handler.removeCallbacks(timeout); handler.postDelayed(timeout, 30_000);
++        }
++        private void finished() { busy = false; handler.removeCallbacks(timeout); }
++        private void close() {
++            handler.removeCallbacks(timeout); handler.removeCallbacks(poll);
++            android.bluetooth.BluetoothGatt old = gatt;
++            gatt = null; linked = false; busy = false; characteristic = null;
++            notificationsAttempted = false;
++            if (old != null) {
++                // Release our GATT client, leaving the system's HID client alone.
++                try { old.close(); } catch (SecurityException ignored) { }
++            }
++        }
++        private void fail(String reason) {
++            status = reason; retryAfter = now() + 15_000;
++            android.util.Log.w("DuoPenBattery", reason);
++            close();
++        }
++        private void accept(byte[] value) {
++            int reported = value != null && value.length > 0 ? value[0] & 0xff : -1;
++            if (reported < 0 || reported > 100) {
++                level = -1; observed = 0; status = "Battery unavailable"; return;
++            }
++            level = reported; observed = now(); status = "Connected";
++        }
++        private void scheduleRead() {
++            handler.removeCallbacks(poll);
++            if (users > 0) handler.postDelayed(poll, 60_000);
++        }
++        private void read() {
++            if (gatt == null || !linked || busy || characteristic == null || users == 0) return;
++            if ((characteristic.getProperties() & android.bluetooth.BluetoothGattCharacteristic.PROPERTY_READ) == 0) {
++                subscribe(); return;
++            }
++            try {
++                status = level >= 0 ? "Connected" : "Reading battery…";
++                armTimeout();
++                if (!gatt.readCharacteristic(characteristic)) fail("Battery read could not start");
++            } catch (SecurityException | IllegalStateException e) { fail("Battery read unavailable"); }
++        }
++        private void subscribe() {
++            if (gatt == null || characteristic == null || notificationsAttempted) { scheduleRead(); return; }
++            notificationsAttempted = true;
++            int properties = characteristic.getProperties();
++            byte[] enable;
++            if ((properties & android.bluetooth.BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
++                enable = android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
++            } else if ((properties & android.bluetooth.BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
++                enable = android.bluetooth.BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
++            } else { scheduleRead(); return; }
++            android.bluetooth.BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CCCD);
++            if (descriptor == null) { scheduleRead(); return; }
++            try {
++                if (!gatt.setCharacteristicNotification(characteristic, true)) { scheduleRead(); return; }
++                armTimeout();
++                if (gatt.writeDescriptor(descriptor, enable) != android.bluetooth.BluetoothStatusCodes.SUCCESS) {
++                    finished(); scheduleRead();
++                }
++            } catch (SecurityException | IllegalStateException e) { finished(); scheduleRead(); }
++        }
++        @Override public void onConnectionStateChange(android.bluetooth.BluetoothGatt client, int result, int state) {
++            if (client != gatt) return;
++            if (result != android.bluetooth.BluetoothGatt.GATT_SUCCESS) { fail("Pen connection failed (" + result + ")"); return; }
++            if (state == android.bluetooth.BluetoothProfile.STATE_CONNECTED) {
++                linked = true; status = "Reading battery…";
++                try {
++                    armTimeout();
++                    if (!client.discoverServices()) fail("Battery service discovery failed");
++                } catch (SecurityException | IllegalStateException e) { fail("Battery service discovery unavailable"); }
++            } else if (state == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
++                fail("Pen disconnected; press the top button to reconnect");
++            }
++        }
++        @Override public void onServicesDiscovered(android.bluetooth.BluetoothGatt client, int result) {
++            if (client != gatt) return;
++            finished();
++            if (result != android.bluetooth.BluetoothGatt.GATT_SUCCESS) { fail("Battery service discovery failed"); return; }
++            android.bluetooth.BluetoothGattService service = client.getService(SERVICE);
++            characteristic = service != null ? service.getCharacteristic(LEVEL) : null;
++            if (characteristic == null) { fail("Pen battery service unavailable"); return; }
++            read();
++        }
++        @Override public void onCharacteristicRead(android.bluetooth.BluetoothGatt client,
++                android.bluetooth.BluetoothGattCharacteristic attribute, byte[] value, int result) {
++            if (client != gatt || !LEVEL.equals(attribute.getUuid())) return;
++            finished();
++            if (result != android.bluetooth.BluetoothGatt.GATT_SUCCESS) { fail("Battery read failed (" + result + ")"); return; }
++            accept(value); subscribe();
++        }
++        @Override public void onCharacteristicChanged(android.bluetooth.BluetoothGatt client,
++                android.bluetooth.BluetoothGattCharacteristic attribute, byte[] value) {
++            if (client == gatt && LEVEL.equals(attribute.getUuid())) accept(value);
++        }
++        @Override public void onDescriptorWrite(android.bluetooth.BluetoothGatt client,
++                android.bluetooth.BluetoothGattDescriptor descriptor, int result) {
++            if (client != gatt || !CCCD.equals(descriptor.getUuid())) return;
++            finished();
++            if (result != android.bluetooth.BluetoothGatt.GATT_SUCCESS) {
++                android.util.Log.w("DuoPenBattery", "Battery notification subscription failed (" + result + ")");
++            }
++            scheduleRead();
++        }
++    }
++}
+diff --git a/surface-pen/src/com/duode/pen/ShortcutActivity.java b/surface-pen/src/com/duode/pen/ShortcutActivity.java
+new file mode 100644
+index 0000000..cc77d9a
+--- /dev/null
++++ b/surface-pen/src/com/duode/pen/ShortcutActivity.java
+@@ -0,0 +1,93 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++package com.duode.pen;
++
++import android.app.Activity;
++import android.app.KeyguardManager;
++import android.content.Intent;
++import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
++import android.view.Gravity;
++import android.view.WindowManager;
++import android.widget.Button;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++public final class ShortcutActivity extends Activity {
++    private final Handler handler = new Handler(Looper.getMainLooper());
++    private TextView information;
++    private final Runnable refresh = new Runnable() {
++        @Override public void run() {
++            information.setText(PenState.information(ShortcutActivity.this));
++            handler.postDelayed(this, 3000);
++        }
++    };
++    @Override public void onCreate(Bundle state) {
++        super.onCreate(state);
++        if (!PenState.isDuo2() || getSystemService(KeyguardManager.class).isKeyguardLocked()) {
++            finish(); return;
++        }
++        String gesture = getIntent().getStringExtra("gesture");
++        if (!"single".equals(gesture) && !"double".equals(gesture) && !"hold".equals(gesture)) {
++            finish(); return;
++        }
++        String action = PenState.gesture(this, gesture);
++        if (!PenActions.MENU.equals(action)) {
++            getWindow().getDecorView().setAlpha(0f);
++            // Wait until the invisible activity is gone before requesting a screenshot.
++            finish();
++            if (PenActions.SCREENSHOT.equals(action)) {
++                handler.postDelayed(() -> PenState.run(this, action), 250);
++            } else PenState.run(this, action);
++            return;
++        }
++        setFinishOnTouchOutside(true);
++        LinearLayout root = new LinearLayout(this);
++        root.setOrientation(LinearLayout.VERTICAL);
++        root.setPadding(16, 16, 16, 16);
++        information = new TextView(this);
++        information.setTextSize(18);
++        root.addView(information);
++        Button settings = new Button(this);
++        settings.setText("Surface Pen settings");
++        settings.setOnClickListener(v -> {
++            startActivity(new Intent(this, PenSettingsActivity.class)); finish();
++        });
++        root.addView(settings);
++        LinearLayout row = new LinearLayout(this);
++        for (int i = 0; i < 4; i++) {
++            String slot = PenState.slot(this, i);
++            Button button = new Button(this);
++            button.setText(PenState.label(this, slot));
++            button.setAllCaps(false);
++            android.graphics.drawable.Drawable icon = PenState.icon(this, slot);
++            int size = (int) (40 * getResources().getDisplayMetrics().density);
++            icon.setBounds(0, 0, size, size);
++            button.setCompoundDrawables(null, icon, null, null);
++            button.setEnabled(!PenActions.OFF.equals(slot));
++            button.setOnClickListener(v -> {
++                getWindow().getDecorView().setAlpha(0f);
++                finish();
++                if (PenActions.SCREENSHOT.equals(slot)) {
++                    handler.postDelayed(() -> PenState.run(this, slot), 250);
++                } else PenState.run(this, slot);
++            });
++            row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
++        }
++        root.addView(row);
++        setContentView(root);
++        WindowManager.LayoutParams params = getWindow().getAttributes();
++        params.gravity = Gravity.BOTTOM | (PenState.left(this) ? Gravity.LEFT : Gravity.RIGHT);
++        params.width = Math.min(getResources().getDisplayMetrics().widthPixels,
++                (int) (600 * getResources().getDisplayMetrics().density));
++        getWindow().setAttributes(params);
++    }
++    @Override protected void onResume() {
++        super.onResume();
++        if (information != null) { PenState.startBattery(this); refresh.run(); }
++    }
++    @Override protected void onPause() {
++        super.onPause(); handler.removeCallbacks(refresh);
++        if (information != null) PenState.stopBattery();
++    }
++}
+-- 
+2.56.1
