@@ -11,10 +11,10 @@ Subject: [PATCH] feat(pen): add Duo 2 settings and pen menu
  surface-pen/res/values/strings.xml                 |   4 +
  surface-pen/src/com/duode/pen/BootReceiver.java    |  26 ++
  surface-pen/src/com/duode/pen/PenActions.java      |  39 ++
- .../src/com/duode/pen/PenSettingsActivity.java     | 192 +++++++++
+ .../src/com/duode/pen/PenSettingsActivity.java     | 196 +++++++++
  surface-pen/src/com/duode/pen/PenState.java        | 454 +++++++++++++++++++++
  .../src/com/duode/pen/ShortcutActivity.java        | 108 +++++
- 10 files changed, 869 insertions(+)
+ 10 files changed, 873 insertions(+)
 
 diff --git a/base.mk b/base.mk
 index 2ff52b5..a55583e 100644
@@ -180,10 +180,10 @@ index 0000000..e4d7254
 +}
 diff --git a/surface-pen/src/com/duode/pen/PenSettingsActivity.java b/surface-pen/src/com/duode/pen/PenSettingsActivity.java
 new file mode 100644
-index 0000000..de8b7ea
+index 0000000..aca4562
 --- /dev/null
 +++ b/surface-pen/src/com/duode/pen/PenSettingsActivity.java
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,196 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +package com.duode.pen;
 +
@@ -360,6 +360,10 @@ index 0000000..de8b7ea
 +        for (android.content.pm.ShortcutInfo shortcut : PenState.shortcuts(this, pkg)) {
 +            String action = PenState.shortcutAction(shortcut);
 +            if (!actions.contains(action)) { actions.add(action); labels.add(String.valueOf(shortcut.getShortLabel())); }
++        }
++        if (actions.size() == 1) {
++            save.accept(actions.get(0));
++            return;
 +        }
 +        new AlertDialog.Builder(this).setTitle(PenState.label(this, launch))
 +                .setItems(labels.toArray(new String[0]), (dialog, which) -> save.accept(actions.get(which)))

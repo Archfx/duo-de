@@ -35,6 +35,7 @@ assignments migrate to Off. OneNote can still be selected through the installed-
 picker, including any enabled shortcuts it publishes. Each gesture can be disabled or assigned an action
 or installed launcher activity. Selecting an app opens a submenu with Open app
 and its enabled Android manifest/dynamic/pinned shortcuts for the current user.
+When Open app is the only option it is selected immediately, without a submenu.
 This uses `LauncherApps` with platform-signature `ACCESS_SHORTCUTS` permission;
 it does not enumerate arbitrary internal app activities. Menu slots can be
 changed and reordered by holding a slot in settings.
@@ -79,7 +80,7 @@ updates and digitizer calibration are still outside this implementation.
   unknown values and connection errors are displayed explicitly. This does not
   publish a value into the system Bluetooth settings cache.
   The original ROM image predates the APK fixes. The latest update is
-  `build-validation/pen-battery/DuoPen-settings-icon.apk` (from the workspace root),
+  `build-validation/pen-battery/DuoPen-app-picker.apk` (from the workspace root),
   installed with `adb install -r`. It includes the battery fix. APK compilation
   and matching signing certificate were verified; battery reporting, app shortcuts
   and palm-rejection behaviour still need hardware confirmation. No test suites
