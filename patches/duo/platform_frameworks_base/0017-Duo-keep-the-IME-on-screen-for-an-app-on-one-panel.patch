@@ -1,0 +1,38 @@
+From 58e0f1f08a0b27d7d66735145aa593e99240b1be Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 24 Nov 2026 15:38:17 +0000
+Subject: [PATCH 17/26] Duo: keep the IME on screen for an app on one panel
+
+Since "Allow IME to attach to the app even with different bounds" the IME
+surface is parented to an app that fills its display area even when that area
+is offset from the display. The IME window is still laid out in display
+coordinates, so with the app on the right panel the keyboard was moved off the
+screen by the panel offset and never showed. While the two panel policy is on,
+only attach the IME to an app with the IME container's own bounds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ifb4e5452580496008409a935aee826236ab9c33d
+---
+ .../core/java/com/android/server/wm/DisplayContent.java     | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
+index 27427724f0c3..a78879ef5ac9 100644
+--- a/services/core/java/com/android/server/wm/DisplayContent.java
++++ b/services/core/java/com/android/server/wm/DisplayContent.java
+@@ -4284,6 +4284,12 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+                 && mImeLayeringTarget != null
+                 && mImeLayeringTarget.mActivityRecord != null
+                 && mImeLayeringTarget.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
++                // Duo two panel policy: an app on one panel is fullscreen in a display area offset
++                // from the display, but the IME window is laid out in display coordinates. Attached
++                // to that app its surface moves by the panel offset and the keyboard is drawn off
++                // screen (the right panel), so only attach to an app with the IME's own bounds.
++                && (!DuoDisplayAreaPolicyProvider.isActive()
++                        || mImeLayeringTarget.getBounds().equals(mImeWindowsContainer.getBounds()))
+                 // IME is attached to app windows that fill display area. This excludes
+                 // letterboxed windows.
+                 && mImeLayeringTarget.matchesDisplayAreaBounds();
+-- 
+2.56.1
+

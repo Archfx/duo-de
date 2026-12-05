@@ -1,0 +1,33 @@
+From 06256e6e6bddd21a30a865c6563903024be5b0a0 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Wed, 2 Dec 2026 00:40:13 +0000
+Subject: [PATCH 23/26] Duo: order the spanned area by requested visibility
+
+After Home is pressed on a spanned app, the app stays visible until its
+close animation ends, so the home area stayed above the panels and the
+hotseat drew over the left screen app. Use isVisibleRequested instead.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ibaa86f95486188358254b1658559b95ec0eac7c0
+---
+ .../com/android/server/wm/DuoDisplayAreaPolicyProvider.java   | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 1fc084601bb0..8b6c078198c2 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -277,7 +277,9 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+ 
+         final boolean[] needsTop = {false};
+         home.forAllRootTasks((java.util.function.Predicate<Task>) t -> {
+-            if (!t.isActivityTypeHome() && t.isVisible()) needsTop[0] = true;
++            // Requested visibility: a task closing because Home was pressed is still visible until its animation ends,
++            // which would keep the home area above the panel apps.
++            if (!t.isActivityTypeHome() && t.isVisibleRequested()) needsTop[0] = true;
+             return needsTop[0];
+         });
+         if (!needsTop[0]) {
+-- 
+2.56.1
+
