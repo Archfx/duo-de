@@ -40,6 +40,28 @@ This uses `LauncherApps` with platform-signature `ACCESS_SHORTCUTS` permission;
 it does not enumerate arbitrary internal app activities. Menu slots can be
 changed and reordered by holding a slot in settings.
 
+## Interface
+
+The native UI follows the original 12L references: a large Surface Pen title,
+spacious preference rows with separate labels and summaries, and full-page
+shortcut pickers with Actions/Apps sections, radio indicators and actual app
+icons. The gesture picker has an On/Off switch; turning it on restores the last
+chosen action. The menu editor shows four equal icon tiles with an outline on
+the selected slot, plus touch-and-hold reordering. App subactions and writing
+hand use rounded dialogs. Single-option app choices still skip the submenu.
+
+The floating menu has a rounded panel, separate pen-name and battery labels,
+a settings gear and four icon tiles, with no raised button chrome. Colors
+follow the system light/dark setting, using the screenshots' charcoal/cyan
+palette in dark mode. Screen insets, scaled text, descriptive accessibility
+labels and 48dp control targets are retained. Removed presets remain removed;
+no firmware-status claim is added. Successful hand-HAL requests no longer
+show technical implementation text in the normal settings flow.
+
+The UI was compiled, but has not been visually verified on the device. The
+settings activity's foreground battery lifecycle now covers its internal pages
+so opening a picker does not leak or double-register its Bluetooth reader.
+
 ## Limits and hardware checks still required
 
 An incremental GApps userdebug test image was built on 5 December 2026 using
@@ -80,7 +102,7 @@ updates and digitizer calibration are still outside this implementation.
   unknown values and connection errors are displayed explicitly. This does not
   publish a value into the system Bluetooth settings cache.
   The original ROM image predates the APK fixes. The latest update is
-  `build-validation/pen-battery/DuoPen-app-picker.apk` (from the workspace root),
+  `build-validation/pen-battery/DuoPen-styled-menu.apk` (from the workspace root),
   installed with `adb install -r`. It includes the battery fix. APK compilation
   and matching signing certificate were verified; battery reporting, app shortcuts
   and palm-rejection behaviour still need hardware confirmation. No test suites

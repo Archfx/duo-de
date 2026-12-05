@@ -11,10 +11,10 @@ Subject: [PATCH] feat(pen): add Duo 2 settings and pen menu
  surface-pen/res/values/strings.xml                 |   4 +
  surface-pen/src/com/duode/pen/BootReceiver.java    |  26 ++
  surface-pen/src/com/duode/pen/PenActions.java      |  39 ++
- .../src/com/duode/pen/PenSettingsActivity.java     | 196 +++++++++
+ .../src/com/duode/pen/PenSettingsActivity.java     | 413 +++++++++++++++++++
  surface-pen/src/com/duode/pen/PenState.java        | 454 +++++++++++++++++++++
- .../src/com/duode/pen/ShortcutActivity.java        | 108 +++++
- 10 files changed, 873 insertions(+)
+ .../src/com/duode/pen/ShortcutActivity.java        | 119 ++++++
+ 10 files changed, 1101 insertions(+)
 
 diff --git a/base.mk b/base.mk
 index 2ff52b5..a55583e 100644
@@ -180,21 +180,22 @@ index 0000000..e4d7254
 +}
 diff --git a/surface-pen/src/com/duode/pen/PenSettingsActivity.java b/surface-pen/src/com/duode/pen/PenSettingsActivity.java
 new file mode 100644
-index 0000000..aca4562
+index 0000000..b746ed5
 --- /dev/null
 +++ b/surface-pen/src/com/duode/pen/PenSettingsActivity.java
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,413 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +package com.duode.pen;
 +
 +import android.app.Activity;
-+import android.app.AlertDialog;
++import android.app.Dialog;
 +import android.content.Intent;
 +import android.content.pm.ResolveInfo;
 +import android.os.Bundle;
 +import android.os.Handler;
 +import android.os.Looper;
-+import android.widget.Button;
++import android.view.View;
++import android.view.Gravity;
 +import android.widget.LinearLayout;
 +import android.widget.ScrollView;
 +import android.widget.Switch;
@@ -207,38 +208,41 @@ index 0000000..aca4562
 +
 +public final class PenSettingsActivity extends Activity {
 +    private LinearLayout root;
-+    private TextView information;
-+    private TextView handStatus;
++    private TextView information, handStatus;
++    private Runnable back = this::finish;
++    private boolean resumed;
 +    private final Handler handler = new Handler(Looper.getMainLooper());
 +    private final Runnable refresh = new Runnable() {
 +        @Override public void run() {
-+            information.setText(PenState.information(PenSettingsActivity.this));
-+            handler.postDelayed(this, 3000);
++            if (information != null) information.setText(PenState.information(PenSettingsActivity.this));
++            if (resumed) handler.postDelayed(this, 3000);
 +        }
 +    };
 +    @Override public void onCreate(Bundle state) {
 +        super.onCreate(state);
 +        if (!PenState.isDuo2()) { finish(); return; }
-+        setTitle("Surface Pen");
 +        if (getActionBar() != null) getActionBar().hide();
 +        getWindow().setDecorFitsSystemWindows(false);
++        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
++                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> back.run());
 +        rebuild();
 +    }
 +    @Override protected void onResume() {
 +        super.onResume();
-+        if (information != null) { PenState.startBattery(this); refresh.run(); }
-+        refreshHand();
++        if (isFinishing()) return;
++        resumed = true; PenState.startBattery(this); refresh.run(); refreshHand();
 +    }
 +    @Override protected void onPause() {
-+        super.onPause(); handler.removeCallbacks(refresh);
-+        if (information != null) PenState.stopBattery();
++        super.onPause(); resumed = false; handler.removeCallbacks(refresh); PenState.stopBattery();
 +    }
-+    private void rebuild() {
++    private void page(String title, Runnable parent) {
++        back = parent; information = null; handStatus = null;
++        setTitle(title);
 +        ScrollView scroll = new ScrollView(this);
-+        root = new LinearLayout(this);
-+        root.setOrientation(LinearLayout.VERTICAL);
-+        int pad = (int) (24 * getResources().getDisplayMetrics().density);
-+        root.setPadding(pad, pad, pad, pad);
++        scroll.setFillViewport(true);
++        scroll.setBackgroundColor(PenUi.background(this));
++        root = PenUi.column(this);
++        root.setPadding(PenUi.dp(this, 24), PenUi.dp(this, 8), PenUi.dp(this, 24), PenUi.dp(this, 32));
 +        scroll.addView(root);
 +        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
 +            android.graphics.Insets safe = insets.getInsets(android.view.WindowInsets.Type.systemBars()
@@ -246,91 +250,149 @@ index 0000000..aca4562
 +            view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
 +            return insets;
 +        });
-+        setContentView(scroll);
-+        scroll.requestApplyInsets();
-+        heading("Surface Pen");
-+        heading("General");
-+        button("Writing hand: " + (PenState.left(this) ? "Left" : "Right"), () ->
-+            new AlertDialog.Builder(this).setTitle("Writing hand")
-+                .setSingleChoiceItems(new String[]{"Left", "Right"}, PenState.left(this) ? 0 : 1,
-+                    (dialog, which) -> {
-+                        dialog.dismiss();
-+                        PenState.setHand(this, which == 0, success -> {
-+                            if (isFinishing() || isDestroyed()) return;
-+                            if (success) rebuild();
-+                            else Toast.makeText(this, "Could not apply writing hand to the touch/pen hardware.", Toast.LENGTH_LONG).show();
-+                            refreshHand();
-+                        });
-+                    }).setNegativeButton("Cancel", null).show());
-+        handStatus = text("Checking touch/pen hardware…");
-+        Switch charge = new Switch(this);
-+        charge.setText("Charge pen");
-+        charge.setChecked(PenState.chargeEnabled(this));
++        getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
++        getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
++        getWindow().getInsetsController().setSystemBarsAppearance(PenUi.dark(this) ? 0
++                : android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
++                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
++                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
++                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
++        root.addView(PenUi.iconButton(this, "back", "Back", parent));
++        TextView heading = PenUi.text(this, title, 32, false);
++        heading.setPadding(0, PenUi.dp(this, 12), 0, PenUi.dp(this, 28)); root.addView(heading);
++        setContentView(scroll); scroll.requestApplyInsets();
++    }
++    private void rebuild() {
++        page("Surface Pen", this::finish);
++        section("General");
++        LinearLayout hand = PenUi.preference(this, "Writing hand", PenState.left(this) ? "Left" : "Right", this::chooseHand);
++        root.addView(hand);
++        handStatus = PenUi.text(this, "", 13, true);
++        handStatus.setPadding(PenUi.dp(this, 16), 0, PenUi.dp(this, 16), 0);
++        handStatus.setVisibility(View.GONE); root.addView(handStatus);
++        LinearLayout chargeRow = PenUi.preference(this, "Charge pen",
++                "Automatically charges Surface Slim Pen 2 when attached to a supported charging case.", null);
++        Switch charge = PenUi.toggle(this);
++        charge.setContentDescription("Charge pen"); charge.setChecked(PenState.chargeEnabled(this));
 +        charge.setEnabled(new File(PenState.CHARGER).exists());
-+        charge.setOnClickListener(view -> {
-+            boolean enabled = charge.isChecked();
-+            if (!PenState.setCharge(this, enabled)) {
++        charge.setOnCheckedChangeListener((button, enabled) -> {
++            if (enabled != PenState.chargeEnabled(this) && !PenState.setCharge(this, enabled)) {
 +                charge.setChecked(PenState.chargeEnabled(this));
 +                Toast.makeText(this, "Could not change pen charging", Toast.LENGTH_LONG).show();
 +            }
 +        });
-+        root.addView(charge);
-+        text("Automatically charge Surface Slim Pen 2 when attached to a supported charging case.");
-+        heading("Pen shortcuts");
++        chargeRow.addView(charge); root.addView(chargeRow);
++        section("Pen shortcuts");
 +        String[] gestures = {"single", "double", "hold"};
 +        String[] titles = {"Single click", "Double click", "Press and hold"};
 +        for (int i = 0; i < gestures.length; i++) {
-+            String gesture = gestures[i];
-+            button(titles[i] + ": " + PenState.label(this, PenState.gesture(this, gesture)),
-+                    () -> choose(true, PenState.gesture(this, gesture), action -> {
-+                        PenState.prefs(this).edit().putString(gesture, action).apply(); rebuild();
-+                    }));
++            final String gesture = gestures[i], title = titles[i];
++            root.addView(PenUi.preference(this, title, PenState.label(this, PenState.gesture(this, gesture)),
++                    () -> gesturePage(title, gesture)));
 +        }
-+        heading("Pen menu");
-+        text("Tap a slot to choose an app or action. Touch and hold a slot to change the order.");
-+        for (int i = 0; i < 4; i++) {
-+            final int slot = i;
-+            Button item = button((i + 1) + ". " + PenState.label(this, PenState.slot(this, i)),
-+                    () -> choose(false, PenState.slot(this, slot), action -> {
-+                        PenState.prefs(this).edit().putString("slot" + slot, action).apply(); rebuild();
-+                    }));
-+            item.setOnLongClickListener(v -> {
-+                String[] positions = {"Move to position 1", "Move to position 2", "Move to position 3", "Move to position 4"};
-+                new AlertDialog.Builder(this).setTitle("Reorder pen menu").setItems(positions,
-+                        (dialog, target) -> moveSlot(slot, target)).show();
-+                return true;
-+            });
++        section("Pen menu");
++        hint("Tap an app or action to change it. Touch and hold to change the order.");
++        root.addView(menuPreview(-1));
++        section("Pen information");
++        information = PenUi.text(this, PenState.information(this), 16, false);
++        information.setPadding(PenUi.dp(this, 16), PenUi.dp(this, 12), PenUi.dp(this, 16), PenUi.dp(this, 12));
++        root.addView(information); refreshHand();
++    }
++    private void chooseHand() {
++        Dialog dialog = PenUi.dialog(this);
++        LinearLayout content = PenUi.dialogContent(this, "Writing hand");
++        String[] names = {"Left", "Right"};
++        for (int i = 0; i < names.length; i++) {
++            final boolean left = i == 0;
++            content.addView(PenUi.choice(this, names[i], null, PenState.left(this) == left, () -> {
++                dialog.dismiss();
++                PenState.setHand(this, left, success -> {
++                    if (isFinishing() || isDestroyed()) return;
++                    if (success) rebuild();
++                    else Toast.makeText(this, "Could not apply writing hand. Please try again.", Toast.LENGTH_LONG).show();
++                });
++            }));
 +        }
-+        heading("Pen information");
-+        information = text(PenState.information(this));
-+        refreshHand();
++        PenUi.cancel(this, content, dialog); PenUi.showDialog(this, dialog, content);
 +    }
 +    private void refreshHand() {
 +        if (handStatus == null) return;
 +        PenState.applyHand(this, success -> {
-+            if (isFinishing() || isDestroyed()) return;
-+            handStatus.setText(success
-+                    ? "Writing hand sent to the touch/pen hardware for palm rejection. Also positions the pen menu on that side."
-+                    : "Writing hand could not be applied to the touch/pen hardware. Reopen settings to retry.");
++            if (isFinishing() || isDestroyed() || handStatus == null) return;
++            handStatus.setText("Writing hand could not be applied. Tap Writing hand to retry.");
++            handStatus.setVisibility(success ? View.GONE : View.VISIBLE);
 +        });
 +    }
-+    private void moveSlot(int from, int to) {
-+        String[] slots = new String[4];
-+        for (int i = 0; i < 4; i++) slots[i] = PenState.slot(this, i);
-+        String moved = slots[from];
-+        if (from < to) System.arraycopy(slots, from + 1, slots, from, to - from);
-+        else System.arraycopy(slots, to, slots, to + 1, from - to);
-+        slots[to] = moved;
-+        android.content.SharedPreferences.Editor editor = PenState.prefs(this).edit();
-+        for (int i = 0; i < 4; i++) editor.putString("slot" + i, slots[i]);
-+        editor.apply(); rebuild();
++    private void saveGesture(String gesture, String action) {
++        android.content.SharedPreferences.Editor editor = PenState.prefs(this).edit().putString(gesture, action);
++        if (!PenActions.OFF.equals(action)) editor.putString(gesture + "_last", action);
++        editor.apply();
 +    }
-+    private void choose(boolean allowMenu, String selected, Consumer<String> save) {
++    private void gesturePage(String title, String gesture) {
++        page(title, this::rebuild);
++        String selected = PenState.gesture(this, gesture);
++        boolean enabled = !PenActions.OFF.equals(selected);
++        LinearLayout enabledRow = PenUi.preference(this, enabled ? "On" : "Off", null, null);
++        enabledRow.setBackground(PenUi.rounded(enabled ? PenUi.accentSurface(this) : PenUi.surface(this), PenUi.dp(this, 20)));
++        Switch toggle = PenUi.toggle(this); toggle.setContentDescription("Enable " + title.toLowerCase(java.util.Locale.ROOT));
++        toggle.setChecked(enabled);
++        toggle.setOnCheckedChangeListener((button, checked) -> {
++            String restored = PenState.prefs(this).getString(gesture + "_last", PenActions.defaultGesture(gesture));
++            if (!PenActions.valid(restored, true) || PenActions.OFF.equals(restored)) restored = PenActions.MENU;
++            saveGesture(gesture, checked ? restored : PenActions.OFF); gesturePage(title, gesture);
++        });
++        enabledRow.addView(toggle); root.addView(enabledRow);
++        choices(true, selected, action -> { saveGesture(gesture, action); gesturePage(title, gesture); });
++    }
++    private LinearLayout menuPreview(int selected) {
++        LinearLayout panel = PenUi.row(this);
++        panel.setPadding(PenUi.dp(this, 8), PenUi.dp(this, 12), PenUi.dp(this, 8), PenUi.dp(this, 12));
++        panel.setBackground(PenUi.rounded(PenUi.surface(this), PenUi.dp(this, 20)));
++        for (int i = 0; i < 4; i++) {
++            final int slot = i;
++            View tile = PenUi.tile(this, PenState.slot(this, i), i == selected, () -> menuPage(slot));
++            tile.setContentDescription("Menu position " + (i + 1) + ": " + PenState.label(this, PenState.slot(this, i)));
++            tile.setOnLongClickListener(v -> { reorder(slot); return true; });
++            panel.addView(tile, new LinearLayout.LayoutParams(0, -2, 1));
++        }
++        return panel;
++    }
++    private void menuPage(int slot) {
++        page("Pen menu", this::rebuild);
++        hint("Tap the app or action you want to change, then select the one you want. Touch and hold to change the order.");
++        root.addView(menuPreview(slot));
++        choices(false, PenState.slot(this, slot), action -> {
++            PenState.prefs(this).edit().putString("slot" + slot, action).apply(); menuPage(slot);
++        });
++    }
++    private void reorder(int slot) {
++        Dialog dialog = PenUi.dialog(this);
++        LinearLayout content = PenUi.dialogContent(this, "Reorder pen menu");
++        for (int i = 0; i < 4; i++) {
++            final int target = i;
++            content.addView(PenUi.choice(this, "Position " + (i + 1), null, slot == i, () -> {
++                String[] slots = new String[4];
++                for (int j = 0; j < 4; j++) slots[j] = PenState.slot(this, j);
++                String moved = slots[slot];
++                if (slot < target) System.arraycopy(slots, slot + 1, slots, slot, target - slot);
++                else System.arraycopy(slots, target, slots, target + 1, slot - target);
++                slots[target] = moved;
++                android.content.SharedPreferences.Editor editor = PenState.prefs(this).edit();
++                for (int j = 0; j < 4; j++) editor.putString("slot" + j, slots[j]);
++                editor.apply(); dialog.dismiss(); menuPage(target);
++            }));
++        }
++        PenUi.cancel(this, content, dialog); PenUi.showDialog(this, dialog, content);
++    }
++    private void choices(boolean allowMenu, String selected, Consumer<String> save) {
++        section("Actions");
 +        List<String> actions = new ArrayList<>();
 +        actions.add(PenActions.OFF);
 +        if (allowMenu) actions.add(PenActions.MENU);
 +        actions.add(PenActions.SCREENSHOT);
-+        actions.add(PenActions.OUTLOOK);
++        for (String action : actions) root.addView(PenUi.choice(this, PenState.label(this, action),
++                PenUi.icon(this, action), action.equals(selected), () -> save.accept(action)));
++        section("Apps");
 +        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
 +        List<ResolveInfo> apps = getPackageManager().queryIntentActivities(launcher, 0);
 +        apps.sort(new ResolveInfo.DisplayNameComparator(getPackageManager()));
@@ -338,46 +400,201 @@ index 0000000..aca4562
 +            if (getPackageName().equals(app.activityInfo.packageName)) continue;
 +            String action = "app:" + new android.content.ComponentName(app.activityInfo.packageName,
 +                    app.activityInfo.name).flattenToString();
-+            if (!actions.contains(action)) actions.add(action);
++            boolean checked = action.equals(selected);
++            if (selected.startsWith("shortcut:")) checked = selected.startsWith("shortcut:" + app.activityInfo.packageName + "/");
++            if (PenActions.OUTLOOK.equals(selected)) checked = "com.microsoft.office.outlook".equals(app.activityInfo.packageName);
++            root.addView(PenUi.choice(this, app.loadLabel(getPackageManager()).toString(),
++                    app.loadIcon(getPackageManager()), checked, () -> chooseAppAction(action, selected, save)));
 +        }
-+        String[] labels = new String[actions.size()];
-+        for (int i = 0; i < labels.length; i++) labels[i] = PenState.label(this, actions.get(i));
-+        new AlertDialog.Builder(this).setTitle("Choose an app or action")
-+                .setSingleChoiceItems(labels, actions.indexOf(selected), (dialog, which) -> {
-+                    String action = actions.get(which);
-+                    dialog.dismiss();
-+                    if (action.startsWith("app:") || PenActions.OUTLOOK.equals(action)) {
-+                        chooseAppAction(action, save);
-+                    } else save.accept(action);
-+                }).setNegativeButton("Cancel", null).show();
 +    }
-+    private void chooseAppAction(String launch, Consumer<String> save) {
-+        String pkg = PenActions.OUTLOOK.equals(launch) ? "com.microsoft.office.outlook"
-+                : android.content.ComponentName.unflattenFromString(launch.substring(4)).getPackageName();
-+        List<String> actions = new ArrayList<>();
-+        List<String> labels = new ArrayList<>();
++    private void chooseAppAction(String launch, String selected, Consumer<String> save) {
++        String pkg = android.content.ComponentName.unflattenFromString(launch.substring(4)).getPackageName();
++        List<String> actions = new ArrayList<>(), labels = new ArrayList<>();
 +        actions.add(launch); labels.add("Open app");
 +        for (android.content.pm.ShortcutInfo shortcut : PenState.shortcuts(this, pkg)) {
 +            String action = PenState.shortcutAction(shortcut);
 +            if (!actions.contains(action)) { actions.add(action); labels.add(String.valueOf(shortcut.getShortLabel())); }
 +        }
-+        if (actions.size() == 1) {
-+            save.accept(actions.get(0));
-+            return;
++        if (actions.size() == 1) { save.accept(launch); return; }
++        Dialog dialog = PenUi.dialog(this);
++        LinearLayout content = PenUi.dialogContent(this, PenState.label(this, launch));
++        ScrollView scroll = new ScrollView(this);
++        LinearLayout list = PenUi.column(this);
++        for (int i = 0; i < actions.size(); i++) {
++            final String action = actions.get(i);
++            list.addView(PenUi.choice(this, labels.get(i), PenUi.icon(this, action), action.equals(selected), () -> {
++                dialog.dismiss(); save.accept(action);
++            }));
 +        }
-+        new AlertDialog.Builder(this).setTitle(PenState.label(this, launch))
-+                .setItems(labels.toArray(new String[0]), (dialog, which) -> save.accept(actions.get(which)))
-+                .setNegativeButton("Cancel", null).show();
++        scroll.addView(list);
++        int available = getResources().getDisplayMetrics().heightPixels - PenUi.dp(this, 240);
++        content.addView(scroll, new LinearLayout.LayoutParams(-1, Math.min(PenUi.dp(this, actions.size() * 72), Math.max(PenUi.dp(this, 72), available))));
++        PenUi.cancel(this, content, dialog); PenUi.showDialog(this, dialog, content);
 +    }
-+    private TextView text(String value) {
-+        TextView view = new TextView(this);
-+        view.setText(value); view.setPadding(0, 12, 0, 12); root.addView(view); return view;
++    private void section(String title) {
++        TextView text = PenUi.text(this, title, 14, true);
++        text.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
++        text.setPadding(PenUi.dp(this, 16), PenUi.dp(this, 28), 0, PenUi.dp(this, 12)); root.addView(text);
 +    }
-+    private void heading(String value) { text(value).setTextSize(20); }
-+    private Button button(String title, Runnable action) {
-+        Button button = new Button(this);
-+        button.setText(title); button.setAllCaps(false);
-+        button.setOnClickListener(v -> action.run()); root.addView(button); return button;
++    private void hint(String value) {
++        TextView text = PenUi.text(this, value, 15, true);
++        text.setPadding(0, 0, 0, PenUi.dp(this, 20)); root.addView(text);
++    }
++}
++
++/** Shared native views for the settings pages and the floating pen menu. */
++final class PenUi {
++    private PenUi() {}
++    static int dp(android.content.Context c, int value) { return Math.round(value * c.getResources().getDisplayMetrics().density); }
++    static boolean dark(android.content.Context c) {
++        return (c.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
++                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
++    }
++    static int background(android.content.Context c) { return android.graphics.Color.parseColor(dark(c) ? "#171820" : "#FAFAFC"); }
++    static int surface(android.content.Context c) { return android.graphics.Color.parseColor(dark(c) ? "#2D2E36" : "#EEEEF3"); }
++    static int foreground(android.content.Context c) { return android.graphics.Color.parseColor(dark(c) ? "#F0F0F4" : "#202124"); }
++    static int secondary(android.content.Context c) { return android.graphics.Color.parseColor(dark(c) ? "#BFC2CB" : "#5E626D"); }
++    static int accent(android.content.Context c) { return android.graphics.Color.parseColor(dark(c) ? "#68D2F5" : "#007DA4"); }
++    static int accentSurface(android.content.Context c) { return android.graphics.Color.parseColor(dark(c) ? "#263F4A" : "#D2F1FD"); }
++    static LinearLayout column(android.content.Context c) {
++        LinearLayout view = new LinearLayout(c); view.setOrientation(LinearLayout.VERTICAL); return view;
++    }
++    static LinearLayout row(android.content.Context c) {
++        LinearLayout view = new LinearLayout(c); view.setGravity(Gravity.CENTER_VERTICAL); return view;
++    }
++    static TextView text(android.content.Context c, String label, int size, boolean muted) {
++        TextView view = new TextView(c); view.setText(label); view.setTextSize(size);
++        view.setTextColor(muted ? secondary(c) : foreground(c)); view.setFontFeatureSettings("kern"); return view;
++    }
++    static android.graphics.drawable.GradientDrawable rounded(int color, int radius) {
++        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
++        shape.setColor(color); shape.setCornerRadius(radius); return shape;
++    }
++    private static android.graphics.drawable.Drawable ripple(android.content.Context c, boolean selected, int radius) {
++        android.graphics.drawable.GradientDrawable shape = rounded(selected ? accentSurface(c) : android.graphics.Color.TRANSPARENT, dp(c, radius));
++        if (selected) shape.setStroke(dp(c, 2), accent(c));
++        return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(
++                dark(c) ? 0x3368D2F5 : 0x22007DA4), shape, rounded(android.graphics.Color.WHITE, dp(c, radius)));
++    }
++    static LinearLayout preference(android.content.Context c, String title, String summary, Runnable click) {
++        LinearLayout row = row(c); row.setMinimumHeight(dp(c, 76));
++        row.setPadding(dp(c, 16), dp(c, 16), dp(c, 16), dp(c, 16));
++        LinearLayout copy = column(c); copy.addView(text(c, title, 18, false));
++        if (summary != null) {
++            TextView subtitle = text(c, summary, 14, true); subtitle.setPadding(0, dp(c, 4), dp(c, 12), 0); copy.addView(subtitle);
++        }
++        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
++        if (click != null) {
++            row.setBackground(ripple(c, false, 12)); row.setOnClickListener(v -> click.run()); row.setFocusable(true);
++            android.widget.ImageView arrow = image(c, new Glyph(c, "chevron", secondary(c)), 20);
++            row.addView(arrow, new LinearLayout.LayoutParams(dp(c, 20), dp(c, 20)));
++        }
++        return row;
++    }
++    static Switch toggle(android.content.Context c) {
++        Switch toggle = new Switch(c); toggle.setShowText(false);
++        int[][] states = {new int[]{-android.R.attr.state_enabled}, new int[]{android.R.attr.state_checked}, new int[]{}};
++        toggle.setThumbTintList(new android.content.res.ColorStateList(states,
++                new int[]{secondary(c), accent(c), secondary(c)}));
++        toggle.setTrackTintList(new android.content.res.ColorStateList(states,
++                new int[]{surface(c), accentSurface(c), surface(c)}));
++        toggle.setMinimumHeight(dp(c, 48)); toggle.setMinWidth(dp(c, 48)); return toggle;
++    }
++    static LinearLayout choice(android.content.Context c, String label, android.graphics.drawable.Drawable icon, boolean checked, Runnable click) {
++        LinearLayout row = row(c); row.setPadding(dp(c, 12), dp(c, 12), dp(c, 12), dp(c, 12)); row.setMinimumHeight(dp(c, 72));
++        android.widget.RadioButton radio = new android.widget.RadioButton(c); radio.setChecked(checked);
++        radio.setButtonTintList(android.content.res.ColorStateList.valueOf(checked ? accent(c) : secondary(c)));
++        radio.setClickable(false); radio.setFocusable(false); radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
++        row.addView(radio, new LinearLayout.LayoutParams(dp(c, 40), dp(c, 40)));
++        if (icon != null) {
++            android.widget.ImageView image = image(c, icon, 36);
++            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(c, 40), dp(c, 40)); params.setMarginEnd(dp(c, 16));
++            row.addView(image, params);
++        }
++        row.addView(text(c, label, 17, false), new LinearLayout.LayoutParams(0, -2, 1));
++        row.setBackground(ripple(c, false, 12)); row.setOnClickListener(v -> click.run()); row.setFocusable(true);
++        row.setContentDescription(label + (checked ? ", selected" : "")); return row;
++    }
++    static android.widget.ImageView image(android.content.Context c, android.graphics.drawable.Drawable icon, int size) {
++        android.widget.ImageView image = new android.widget.ImageView(c); image.setImageDrawable(icon);
++        image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
++        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); return image;
++    }
++    static View tile(android.content.Context c, String action, boolean selected, Runnable click) {
++        LinearLayout tile = column(c); tile.setGravity(Gravity.CENTER); tile.setPadding(dp(c, 4), dp(c, 16), dp(c, 4), dp(c, 12));
++        tile.addView(image(c, icon(c, action), 44), new LinearLayout.LayoutParams(dp(c, 44), dp(c, 44)));
++        TextView label = text(c, PenState.label(c, action), 12, PenActions.OFF.equals(action));
++        label.setGravity(Gravity.CENTER); label.setMaxLines(2); label.setEllipsize(android.text.TextUtils.TruncateAt.END);
++        label.setPadding(0, dp(c, 12), 0, 0); tile.addView(label, new LinearLayout.LayoutParams(-1, -2));
++        tile.setMinimumHeight(dp(c, 112)); tile.setBackground(ripple(c, selected, 12));
++        tile.setOnClickListener(v -> click.run()); tile.setFocusable(true);
++        tile.setContentDescription(PenState.label(c, action)); return tile;
++    }
++    static View iconButton(android.content.Context c, String symbol, String description, Runnable click) {
++        android.widget.ImageView icon = image(c, new Glyph(c, symbol, foreground(c)), 24);
++        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
++        icon.setContentDescription(description); icon.setPadding(dp(c, 12), dp(c, 12), dp(c, 12), dp(c, 12));
++        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(c, 48), dp(c, 48)));
++        icon.setBackground(ripple(c, false, 24)); icon.setOnClickListener(v -> click.run()); icon.setFocusable(true); return icon;
++    }
++    static android.graphics.drawable.Drawable icon(android.content.Context c, String action) {
++        if (PenActions.OFF.equals(action)) return new Glyph(c, "off", secondary(c));
++        if (PenActions.SCREENSHOT.equals(action)) return new Glyph(c, "screenshot", foreground(c));
++        if (PenActions.MENU.equals(action)) return new Glyph(c, "pen", foreground(c));
++        return PenState.icon(c, action);
++    }
++    static Dialog dialog(android.content.Context c) { return new Dialog(c); }
++    static LinearLayout dialogContent(android.content.Context c, String title) {
++        LinearLayout content = column(c); content.setPadding(dp(c, 16), dp(c, 24), dp(c, 16), dp(c, 16));
++        content.setBackground(rounded(surface(c), dp(c, 24)));
++        TextView heading = text(c, title, 22, false); heading.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
++        heading.setPadding(dp(c, 12), 0, dp(c, 12), dp(c, 16)); content.addView(heading); return content;
++    }
++    static void cancel(android.content.Context c, LinearLayout content, Dialog dialog) {
++        TextView cancel = text(c, "Cancel", 16, false); cancel.setTextColor(accent(c));
++        cancel.setPadding(dp(c, 16), dp(c, 16), dp(c, 16), dp(c, 16)); cancel.setMinimumHeight(dp(c, 48));
++        cancel.setBackground(ripple(c, false, 16)); cancel.setOnClickListener(v -> dialog.dismiss()); cancel.setFocusable(true);
++        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2); params.topMargin = dp(c, 16); content.addView(cancel, params);
++    }
++    static void showDialog(android.content.Context c, Dialog dialog, View content) {
++        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE); dialog.setContentView(content); dialog.show();
++        dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
++        dialog.getWindow().setLayout(Math.min(dp(c, 440), c.getResources().getDisplayMetrics().widthPixels - dp(c, 48)), -2);
++    }
++    private static final class Glyph extends android.graphics.drawable.Drawable {
++        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
++        private final String kind;
++        Glyph(android.content.Context c, String kind, int color) { this.kind = kind; paint.setColor(color); paint.setStrokeWidth(1.8f); paint.setStrokeCap(android.graphics.Paint.Cap.ROUND); paint.setStrokeJoin(android.graphics.Paint.Join.ROUND); }
++        @Override public void draw(android.graphics.Canvas canvas) {
++            android.graphics.Rect bounds = getBounds(); int save = canvas.save();
++            canvas.translate(bounds.left, bounds.top); canvas.scale(bounds.width() / 24f, bounds.height() / 24f);
++            paint.setStyle(android.graphics.Paint.Style.STROKE);
++            if ("back".equals(kind)) {
++                line(canvas, 19, 12, 5, 12); line(canvas, 5, 12, 12, 5); line(canvas, 5, 12, 12, 19);
++            } else if ("chevron".equals(kind)) {
++                line(canvas, 9, 6, 15, 12); line(canvas, 15, 12, 9, 18);
++            } else if ("settings".equals(kind)) {
++                android.graphics.Path gear = new android.graphics.Path();
++                for (int i = 0; i < 32; i++) {
++                    double angle = i * Math.PI / 16; float radius = (i % 4 == 0 || i % 4 == 3) ? 10 : 8;
++                    float x = 12 + radius * (float)Math.cos(angle), y = 12 + radius * (float)Math.sin(angle);
++                    if (i == 0) gear.moveTo(x,y); else gear.lineTo(x,y);
++                }
++                gear.close(); canvas.drawPath(gear, paint); canvas.drawCircle(12, 12, 3.2f, paint);
++            } else if ("screenshot".equals(kind)) {
++                line(canvas,4,9,4,5); line(canvas,4,5,9,5); line(canvas,15,5,20,5); line(canvas,20,5,20,9);
++                line(canvas,20,15,20,19); line(canvas,20,19,15,19); line(canvas,9,19,4,19); line(canvas,4,19,4,15);
++            } else if ("pen".equals(kind)) {
++                android.graphics.Path pen = new android.graphics.Path(); pen.moveTo(4,16); pen.lineTo(16,4); pen.lineTo(20,8); pen.lineTo(8,20); pen.lineTo(3,21); pen.close(); canvas.drawPath(pen,paint); line(canvas,13,7,17,11);
++            } else {
++                canvas.drawRoundRect(4,4,20,20,3,3,paint); line(canvas,8,16,16,8);
++            }
++            canvas.restoreToCount(save);
++        }
++        private void line(android.graphics.Canvas c, float x, float y, float x2, float y2) { c.drawLine(x,y,x2,y2,paint); }
++        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); invalidateSelf(); }
++        @Override public void setColorFilter(android.graphics.ColorFilter filter) { paint.setColorFilter(filter); invalidateSelf(); }
++        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
 +    }
 +}
 diff --git a/surface-pen/src/com/duode/pen/PenState.java b/surface-pen/src/com/duode/pen/PenState.java
@@ -842,10 +1059,10 @@ index 0000000..b35b314
 +}
 diff --git a/surface-pen/src/com/duode/pen/ShortcutActivity.java b/surface-pen/src/com/duode/pen/ShortcutActivity.java
 new file mode 100644
-index 0000000..bbec373
+index 0000000..979fecf
 --- /dev/null
 +++ b/surface-pen/src/com/duode/pen/ShortcutActivity.java
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,119 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +package com.duode.pen;
 +
@@ -857,16 +1074,15 @@ index 0000000..bbec373
 +import android.os.Looper;
 +import android.view.Gravity;
 +import android.view.WindowManager;
-+import android.widget.Button;
 +import android.widget.LinearLayout;
 +import android.widget.TextView;
 +
 +public final class ShortcutActivity extends Activity {
 +    private final Handler handler = new Handler(Looper.getMainLooper());
-+    private TextView information;
++    private TextView information, battery;
 +    private final Runnable refresh = new Runnable() {
 +        @Override public void run() {
-+            information.setText(PenState.information(ShortcutActivity.this));
++            updateInformation();
 +            handler.postDelayed(this, 3000);
 +        }
 +    };
@@ -900,50 +1116,62 @@ index 0000000..bbec373
 +            return;
 +        }
 +        setFinishOnTouchOutside(true);
-+        LinearLayout root = new LinearLayout(this);
-+        root.setOrientation(LinearLayout.VERTICAL);
-+        root.setPadding(16, 16, 16, 16);
-+        information = new TextView(this);
-+        information.setTextSize(18);
-+        root.addView(information);
-+        Button settings = new Button(this);
-+        settings.setText("Surface Pen settings");
-+        settings.setOnClickListener(v -> {
-+            // Keep settings out of the menu task: NEW_TASK pen launches otherwise
-+            // match that task's base intent and bring its settings window forward.
++        LinearLayout root = PenUi.column(this);
++        root.setPadding(PenUi.dp(this, 16), PenUi.dp(this, 16), PenUi.dp(this, 16), PenUi.dp(this, 12));
++        root.setBackground(PenUi.rounded(PenUi.dark(this) ? 0xff262626 : 0xfff1f1f5, PenUi.dp(this, 24)));
++        LinearLayout header = PenUi.row(this);
++        battery = PenUi.text(this, "", 12, true);
++        battery.setMaxLines(2); battery.setEllipsize(android.text.TextUtils.TruncateAt.END);
++        header.addView(battery, new LinearLayout.LayoutParams(PenUi.dp(this, 88), -2));
++        information = PenUi.text(this, "Surface Pen", 20, false);
++        information.setGravity(Gravity.CENTER); information.setMaxLines(2);
++        information.setEllipsize(android.text.TextUtils.TruncateAt.END);
++        header.addView(information, new LinearLayout.LayoutParams(0, -2, 1));
++        header.addView(PenUi.iconButton(this, "settings", "Surface Pen settings", () -> {
++            // Settings belongs to its own task, never to the floating menu task.
 +            startActivity(new Intent(this, PenSettingsActivity.class).addFlags(
 +                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
 +                            | Intent.FLAG_ACTIVITY_SINGLE_TOP));
 +            finish();
-+        });
-+        root.addView(settings);
-+        LinearLayout row = new LinearLayout(this);
++        }));
++        root.addView(header);
++        LinearLayout row = PenUi.row(this);
++        row.setPadding(0, PenUi.dp(this, 16), 0, 0);
 +        for (int i = 0; i < 4; i++) {
 +            String slot = PenState.slot(this, i);
-+            Button button = new Button(this);
-+            button.setText(PenState.label(this, slot));
-+            button.setAllCaps(false);
-+            android.graphics.drawable.Drawable icon = PenState.icon(this, slot);
-+            int size = (int) (40 * getResources().getDisplayMetrics().density);
-+            icon.setBounds(0, 0, size, size);
-+            button.setCompoundDrawables(null, icon, null, null);
-+            button.setEnabled(!PenActions.OFF.equals(slot));
-+            button.setOnClickListener(v -> {
++            android.view.View tile = PenUi.tile(this, slot, false, () -> {
 +                getWindow().getDecorView().setAlpha(0f);
 +                finish();
 +                if (PenActions.SCREENSHOT.equals(slot)) {
 +                    handler.postDelayed(() -> PenState.run(this, slot), 250);
 +                } else PenState.run(this, slot);
 +            });
-+            row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
++            tile.setEnabled(!PenActions.OFF.equals(slot));
++            if (PenActions.OFF.equals(slot)) tile.setAlpha(0.45f);
++            row.addView(tile, new LinearLayout.LayoutParams(0, -2, 1));
 +        }
 +        root.addView(row);
-+        setContentView(root);
++        // Scroll only when screen height/font size cannot accommodate the compact panel.
++        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
++        scroll.addView(root); scroll.setBackgroundColor(android.graphics.Color.TRANSPARENT);
++        setContentView(scroll);
++        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
++        getWindow().getDecorView().setPadding(0, 0, 0, 0);
 +        WindowManager.LayoutParams params = getWindow().getAttributes();
 +        params.gravity = Gravity.BOTTOM | (PenState.left(this) ? Gravity.LEFT : Gravity.RIGHT);
-+        params.width = Math.min(getResources().getDisplayMetrics().widthPixels,
-+                (int) (600 * getResources().getDisplayMetrics().density));
++        params.width = Math.min(getResources().getDisplayMetrics().widthPixels - PenUi.dp(this, 32), PenUi.dp(this, 600));
++        params.height = WindowManager.LayoutParams.WRAP_CONTENT;
++        params.x = PenUi.dp(this, 16); params.y = PenUi.dp(this, 16); params.dimAmount = 0.25f;
++        getWindow().getDecorView().setAlpha(1f);
++        params.flags |= WindowManager.LayoutParams.FLAG_DIM_BEHIND;
 +        getWindow().setAttributes(params);
++    }
++    private void updateInformation() {
++        String status = PenState.information(this);
++        int separator = status.indexOf(" · ");
++        information.setText(separator < 0 ? "Surface Pen" : status.substring(0, separator));
++        battery.setText(separator < 0 ? status : status.substring(separator + 3));
++        battery.setContentDescription(status);
 +    }
 +    @Override protected void onResume() {
 +        super.onResume();
