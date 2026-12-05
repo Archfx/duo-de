@@ -6,7 +6,7 @@ public final class PenActionsTest {
         check("screenshot".equals(PenActions.defaultGesture("double")));
         check("off".equals(PenActions.defaultGesture("hold")));
         check("off".equals(PenActions.defaultGesture("unknown")));
-        String[] expected = {"onenote", "note", "screenshot", "outlook"};
+        String[] expected = {"off", "off", "screenshot", "outlook"};
         for (int i = 0; i < 4; i++) {
             check(expected[i].equals(PenActions.defaultSlot(i)));
             check(PenActions.valid(PenActions.defaultSlot(i), false));
@@ -14,7 +14,7 @@ public final class PenActionsTest {
         check(PenActions.valid("menu", true));
         check(!PenActions.valid("menu", false));
         check(PenActions.valid("app:com.example/.MainActivity", false));
-        for (String invalid : new String[]{null, "", "unknown", "app:", "app:/x", "app:x/", "app:x y/z"})
+        for (String invalid : new String[]{null, "", "unknown", "note", "onenote", "app:", "app:/x", "app:x/", "app:x y/z"})
             check(!PenActions.valid(invalid, true));
         for (int index : new int[]{-1, 4}) {
             boolean threw = false;

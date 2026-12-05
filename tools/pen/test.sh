@@ -7,6 +7,11 @@ java_bin=${JAVA_HOME:+"$JAVA_HOME/bin/"}
 platform="$sdk/platforms/android-36/android.jar"
 build_tools=${ANDROID_BUILD_TOOLS:-"$sdk/build-tools/36.0.0"}
 [[ -f "$platform" ]] || { echo "Android 36 SDK missing: $platform" >&2; exit 1; }
+platform_hidden=${PEN_PLATFORM_JAR:-}
+[[ -f "$platform_hidden" ]] || {
+    echo 'Set PEN_PLATFORM_JAR to a compiled platform framework JAR exposing HwBinder/HwParcel.' >&2
+    exit 1
+}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/device" "$work/framework" "$work/classes" "$work/resources"
@@ -25,7 +30,7 @@ policy="$work/framework/services/core/java/com/android/server/policy"
     "$root/tools/pen/tests/PenActionsTest.java" "$root/tools/pen/tests/DuoPenInputTest.java"
 "${java_bin}java" -cp "$work/classes" com.duode.pen.PenActionsTest
 "${java_bin}java" -cp "$work/classes" com.android.server.policy.DuoPenInputTest
-"${java_bin}javac" --release 17 -Xlint:all -cp "$platform" -d "$work/classes" \
+"${java_bin}javac" --release 17 -Xlint:all -cp "$platform:$platform_hidden" -d "$work/classes" \
     "$app"/src/com/duode/pen/*.java
 "$build_tools/aapt2" compile --dir "$app/res" -o "$work/resources"
 "$build_tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" \

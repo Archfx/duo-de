@@ -12,7 +12,9 @@ The existing `patch.sh` includes these files automatically:
 
 - `device_phh_treble/0017`: build the platform-signed `DuoPen` app. Adds an entry
   in Connected devices and the launcher, charger control, writing hand,
-  shortcut selection, pen information, and four configurable menu slots.
+  shortcut selection, pen information, and four configurable menu slots. Explicit
+  Settings tile icon/tint metadata supplies the pen icon in Connected devices;
+  Android 16's tile loader does not fall back to the application launcher icon.
 - `device_phh_treble/0018`: retain the global charger setting in
   `phh-on-data.sh`, including before unlock. Default charging remains enabled.
 - `platform_frameworks_base/0013`: consume complete Surface Pen firmware
@@ -26,11 +28,16 @@ Microsoft (USB/Bluetooth vendor ID `045e`) input devices whose name contains
 and hold respectively. The pen's optional Windows modifier is also consumed.
 Other keyboard devices and the pen's writing/barrel/eraser events are untouched.
 
-Defaults match the reference: single click opens the menu, double click takes
-a screenshot, and hold is off. Slots default to OneNote, Create a page,
-Screenshot, and Outlook. Each gesture can be disabled or assigned an action
-or installed launcher activity. Menu slots can be changed and reordered by
-holding a slot in settings.
+Single click opens the menu, double click takes a screenshot, and hold is off.
+Slots default to Off, Off, Screenshot, and Outlook. The OneNote and Create a page
+presets have been removed at the user's request; existing saved `onenote`/`note`
+assignments migrate to Off. OneNote can still be selected through the installed-app
+picker, including any enabled shortcuts it publishes. Each gesture can be disabled or assigned an action
+or installed launcher activity. Selecting an app opens a submenu with Open app
+and its enabled Android manifest/dynamic/pinned shortcuts for the current user.
+This uses `LauncherApps` with platform-signature `ACCESS_SHORTCUTS` permission;
+it does not enumerate arbitrary internal app activities. Menu slots can be
+changed and reordered by holding a slot in settings.
 
 ## Limits and hardware checks still required
 
@@ -51,9 +58,16 @@ updates and digitizer calibration are still outside this implementation.
   `adb shell dumpsys input` and `adb shell getevent -lt` while pressing the
   three gestures. If the vendor layout reports different codes or identity,
   update `DuoPenInput` from the capture rather than broadening the keyboard filter.
-- Writing hand positions the menu left or right within the activity's display
-  area. It does not alter digitizer calibration, palm rejection, handwriting,
-  or cursor rendering.
+- Writing hand now uses the stock hardware path: secure `eos_pen_dexterity`
+  (`0` left, `1` right) and `vendor.surface.touchpen@1.0::ITouchPen.setDexterity`.
+  The minimal HIDL adapter matches the stock proxy's one-way transaction 2.
+  The stock vendor policy permits `system_app` to access this HAL. The request
+  runs off the UI thread, is restored at boot/settings entry, and is retried on
+  HAL death while the process lives. The UI reports failure instead of saving
+  an unapplied selection. The HAL does not return an acknowledgement of physical
+  palm rejection; compare both hands on hardware. This also positions the menu.
+  Settings now uses its own title with system-bar/cutout/keyboard insets to keep
+  the first controls clear of the Android 16 top banner.
 - Battery uses a foreground Bluetooth GATT reader for the bonded Surface Pen.
   Stock Duo 2 Android 12L's `TouchPenService` reads Battery Service `0x180F`,
   Battery Level `0x2A19`, and enables notifications through descriptor `0x2902`.
@@ -64,15 +78,22 @@ updates and digitizer calibration are still outside this implementation.
   client when those screens close. Cached readings expire after five minutes;
   unknown values and connection errors are displayed explicitly. This does not
   publish a value into the system Bluetooth settings cache.
-  The original ROM image predates this fix. Install the matching signed update:
-  `adb install -r build-validation/pen-battery/DuoPen-battery.apk` (from the workspace
-  root). APK compilation and matching signing certificate were verified; hardware
-  battery reporting still needs confirmation. No test suites were run.
+  The original ROM image predates the APK fixes. The latest update is
+  `build-validation/pen-battery/DuoPen-settings-icon.apk` (from the workspace root),
+  installed with `adb install -r`. It includes the battery fix. APK compilation
+  and matching signing certificate were verified; battery reporting, app shortcuts
+  and palm-rejection behaviour still need hardware confirmation. No test suites
+  were run, as requested.
 - Firmware installation/version checks need Microsoft's protocol and are not
   implemented. There is no "up to date" claim.
-- Create a page sends `android.intent.action.CREATE_NOTE` to installed OneNote.
-  Verify the installed OneNote version handles it. Missing apps or unsupported
-  actions show an unavailable message and can be replaced in settings.
+- App actions come from installed launcher activities and app-published shortcuts.
+  No OneNote-specific create-note intent or synthetic submenu item is supplied.
+  Missing apps or removed/disabled shortcuts report unavailable. Published actions
+  depend on the installed app version and can require signing in/opening the app.
+- The quick menu uses an isolated `singleInstance` task. Its settings button
+  opens the normal settings task with NEW_TASK/CLEAR_TOP/SINGLE_TOP, preventing
+  a later pen press from bringing the entire settings task forward. Repeated
+  pen presses are handled through `onNewIntent`, including changes of gesture.
 - Shortcuts require an interactive, unlocked device. The menu does not wake
   or bypass the lock screen. Screenshots capture the full default display;
   verify the menu has disappeared before the screenshot is captured.
@@ -82,10 +103,12 @@ updates and digitizer calibration are still outside this implementation.
 
 ## Validation
 
-Requires JDK 17+ and Android SDK platform 36/build-tools 36.0.0:
+Requires JDK 17+, Android SDK platform 36/build-tools 36.0.0, and a compiled
+Android platform framework JAR exposing hidden `HwBinder`/`HwParcel` APIs:
 
 ```sh
-JAVA_HOME=/path/to/jdk ANDROID_HOME=/path/to/sdk tools/pen/test.sh
+JAVA_HOME=/path/to/jdk ANDROID_HOME=/path/to/sdk \
+  PEN_PLATFORM_JAR=/path/to/framework-minus-apex.jar tools/pen/test.sh
 ```
 
 The suite extracts the shipped patches, runs action/input-filter tests,
@@ -105,7 +128,7 @@ ROM's normal image target. On a Duo 2, verify:
 
 1. Pair Slim Pen 2; check name and battery state when connected/disconnected.
 2. Exercise single/double/hold, including repeats, while writing in an app.
-3. Change each gesture to Off, Screenshot, Pen menu, Create a page, and an app.
+3. Change each gesture to Off, Screenshot, Pen menu, an installed app, and a published app shortcut.
 4. Replace and reorder all four slots; restart the app and check persistence.
 5. Check both writing hands, both screens, folded/unfolded and rotated modes.
 6. Check screen-off and locked input; shortcuts must not open apps/capture.
