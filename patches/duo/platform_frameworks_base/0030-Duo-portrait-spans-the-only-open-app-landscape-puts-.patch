@@ -1,10 +1,11 @@
-From fec632fb1181f8ae7d8641694bae236c76668b07 Mon Sep 17 00:00:00 2001
+From 96f0ea4a1d37a8ae3fbdf4f23afd3dbc673deaa3 Mon Sep 17 00:00:00 2001
 From: Keloran <keloran@chewedfeed.com>
 Date: Sun, 6 Dec 2026 00:10:08 +0000
 Subject: [PATCH] Duo: portrait spans the only open app, landscape puts it back
 
 Turning the device so the panels are stacked (display portrait) spans the only app open on a panel over both
-screens; turning it back to landscape returns it to the panel it came from, unless it was moved meanwhile.
+screens; turning it back to landscape returns it to the panel it came from, unless it was moved meanwhile
+or went fullscreen (a video or game hiding the status bar), which stays spanned.
 Only when exactly one standard app is visible and nothing is spanned already, and not in a single panel posture.
 Hooked in DisplayContent#applyRotation, inside the rotation transition, so the app gets one configuration change.
 
@@ -12,8 +13,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Change-Id: I86168bcae3bbbe76b0dc9081bb65c588c1060d1b
 ---
  .../com/android/server/wm/DisplayContent.java |  2 +
- .../wm/DuoDisplayAreaPolicyProvider.java      | 51 ++++++++++++++++++-
- 2 files changed, 52 insertions(+), 1 deletion(-)
+ .../wm/DuoDisplayAreaPolicyProvider.java      | 61 ++++++++++++++++++-
+ 2 files changed, 62 insertions(+), 1 deletion(-)
 
 diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
 index a78879ef5ac9..6601664b8ae1 100644
@@ -29,10 +30,18 @@ index a78879ef5ac9..6601664b8ae1 100644
  
      void setFixedTransformHint(Transaction t, SurfaceControl sc, int rotation) {
 diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
-index 47a5011084f2..29a33f0d7e75 100644
+index 47a5011084f2..ef8db4b7aa04 100644
 --- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
 +++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
-@@ -201,6 +201,12 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+@@ -31,6 +31,7 @@ import android.os.Build;
+ import android.os.SystemProperties;
+ import android.util.Slog;
+ import android.view.SurfaceControl;
++import android.view.WindowInsets;
+ 
+ import com.android.internal.policy.DuoPanelGeometry;
+ import com.android.server.wm.DisplayAreaPolicyBuilder.HierarchyBuilder;
+@@ -201,6 +202,12 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
          final TaskDisplayArea target = root.mDisplayContent.getItemFromTaskDisplayAreas(
                  tda -> tda.mFeatureId == featureId ? tda : null);
          if (target == null || root.getDisplayArea() == target) return false;
@@ -45,7 +54,7 @@ index 47a5011084f2..29a33f0d7e75 100644
          Slog.i(TAG, "Moving " + root + " to " + target.getRootDisplayArea().getName());
          // A panel whose tasks all left it (an app spanned, or moved to the other screen) is hidden by the shell at the
          // end of that transition, and a plain reparent does not show it again: the moved task would be drawn but never
-@@ -220,7 +226,50 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+@@ -220,7 +227,59 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
              // only cleared again for a task that comes to front inside a panel
              root.setForceHidden(Task.FLAG_FORCE_HIDDEN_FOR_TASK_ORG, false /* set */);
          }
@@ -58,7 +67,8 @@ index 47a5011084f2..29a33f0d7e75 100644
 +
 +    /**
 +     * Rotation follows the posture: turned to portrait (panels stacked) the only app open on a panel spans over both
-+     * screens; turned back to landscape it returns to the panel it came from. Called by DisplayContent#applyRotation,
++     * screens; turned back to landscape it returns to the panel it came from, unless it went fullscreen (a video or game)
++     * meanwhile, then it stays spanned. Called by DisplayContent#applyRotation,
 +     * inside the rotation's transition, so the move animates with it and the app gets one configuration change.
 +     */
 +    static void onRotationChanged(DisplayContent dc, int oldRotation, int rotation) {
@@ -75,7 +85,8 @@ index 47a5011084f2..29a33f0d7e75 100644
 +            final TaskDisplayArea from = sAutoSpannedFrom;
 +            sAutoSpanned = null;
 +            sAutoSpannedFrom = null;
-+            if (t != null && t.isAttached() && t.getDisplayArea() == spanned && from.isAttached()) {
++            if (t != null && t.isAttached() && t.getDisplayArea() == spanned && from.isAttached()
++                    && !isFullscreen(t)) {
 +                moveRootTask(t, from);
 +            }
 +            return;
@@ -94,6 +105,13 @@ index 47a5011084f2..29a33f0d7e75 100644
 +        sAutoSpanned = t;
 +        sAutoSpannedFrom = t.getDisplayArea();
 +        moveRootTask(t, spanned);
++    }
++
++    /** Whether the task's top activity hides the status bar: an immersive video or game. */
++    private static boolean isFullscreen(Task t) {
++        final ActivityRecord top = t.getTopVisibleActivity();
++        final WindowState w = top != null ? top.findMainWindow() : null;
++        return w != null && !w.isRequestedVisible(WindowInsets.Type.statusBars());
      }
  
      /**
