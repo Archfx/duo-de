@@ -1,0 +1,48 @@
+From 0c3cd7595366e650fe5884babc3d88fbe762c44c Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sat, 5 Dec 2026 22:28:13 +0000
+Subject: [PATCH] fix(pen): keep the pen menu on one screen
+
+The menu was min(display width - 32dp, 600dp) wide: 1500 px at 400 dpi, while
+a Duo 2 screen is 1344 px, so with both screens in use it crossed the hinge.
+Cap it to the width of one screen (DuoPanelGeometry); a single screen posture
+keeps the display width.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ surface-pen/src/com/duode/pen/ShortcutActivity.java | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/surface-pen/src/com/duode/pen/ShortcutActivity.java b/surface-pen/src/com/duode/pen/ShortcutActivity.java
+index 979fecf..c9eae90 100644
+--- a/surface-pen/src/com/duode/pen/ShortcutActivity.java
++++ b/surface-pen/src/com/duode/pen/ShortcutActivity.java
+@@ -94,13 +94,24 @@ public final class ShortcutActivity extends Activity {
+         getWindow().getDecorView().setPadding(0, 0, 0, 0);
+         WindowManager.LayoutParams params = getWindow().getAttributes();
+         params.gravity = Gravity.BOTTOM | (PenState.left(this) ? Gravity.LEFT : Gravity.RIGHT);
+-        params.width = Math.min(getResources().getDisplayMetrics().widthPixels - PenUi.dp(this, 32), PenUi.dp(this, 600));
++        params.width = Math.min(screenWidth() - PenUi.dp(this, 32), PenUi.dp(this, 600));
+         params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+         params.x = PenUi.dp(this, 16); params.y = PenUi.dp(this, 16); params.dimAmount = 0.25f;
+         getWindow().getDecorView().setAlpha(1f);
+         params.flags |= WindowManager.LayoutParams.FLAG_DIM_BEHIND;
+         getWindow().setAttributes(params);
+     }
++    /** Width of one screen: with both screens in use the menu stays on the chosen one instead of crossing the hinge. */
++    private int screenWidth() {
++        android.graphics.Point size = new android.graphics.Point();
++        getDisplay().getRealSize(size);
++        int[][] layout = com.android.internal.policy.DuoPanelGeometry.layout(
++                com.android.internal.policy.DuoPanelGeometry.forDevice(android.os.Build.DEVICE),
++                size.x, size.y, getDisplay().getRotation());
++        if (layout == null) return getResources().getDisplayMetrics().widthPixels;
++        int[] panel = layout[com.android.internal.policy.DuoPanelGeometry.PANEL_0];
++        return panel[2] - panel[0];
++    }
+     private void updateInformation() {
+         String status = PenState.information(this);
+         int separator = status.indexOf(" · ");
+-- 
+2.56.1
+
