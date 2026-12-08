@@ -130,7 +130,8 @@ fastboot reboot
 ```shell
 adb shell cmd notification allow_listener com.thain.duo/.PeekNotificationListenerService
 ```
-10. If you wish to see future updates and feature improvements, consider _starring_ (★) the project—it motivates the development of new releases!
+10. Gboard opens in pen handwriting mode when you tap a text box, because the Duo's screen supports a pen. To get the traditional on-screen keyboard instead, open Gboard settings and turn off "Write in text fields". Microsoft SwiftKey from the Play Store is another option.
+11. If you wish to see future updates and feature improvements, consider _starring_ (★) the project—it motivates the development of new releases!
 
 ## Migrating back to 12L
 
