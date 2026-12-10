@@ -1,0 +1,77 @@
+From 19dc22ab6cadaf886502c2b7556b6c66e310ba13 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 24 Nov 2026 15:56:09 +0000
+Subject: [PATCH 16/17] Duo: keep carrying an app whose snapshot is not ready
+ yet
+
+Without the taskbar threshold the carry starts as soon as the finger moves
+sideways, which can be before the recents transition has a snapshot of the app.
+The carry then gave up for the whole gesture, the sideways motion scrolled the
+recents list instead, and the app was not dropped. Treat the drag as a carry from
+the first sideways move and retry the snapshot on each move until it is there.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Idc51f0af1532a7c6bf23a271a2c0acd2df317e9d
+---
+ .../OtherActivityInputConsumer.java               | 15 +++++++++++----
+ 1 file changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+index 50667c733f..8b5f0a610b 100644
+--- a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
++++ b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+@@ -122,6 +122,8 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+     private int mDuoDecision = DuoDragDrop.NONE;
+     private final android.graphics.Rect mDuoTarget = new android.graphics.Rect();   // where the app goes on a drop
+     private boolean mDuoCarry;                                   // two panels: a sideways drag carries the app
++    private boolean mDuoDragging;                                // the finger moved sideways: the app is being carried
++    private boolean mDuoNoShotLogged;
+     private final PointF mDuoDownRaw = new PointF();
+     private com.android.quickstep.util.DuoCarryOverlay mDuoOverlay;   // of the last drop: NONE when the app stays where it was
+     private final PointF mLastPos = new PointF();
+@@ -251,7 +253,7 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+                 }
+                 default -> mRecentsViewDispatcher.dispatchEvent(ev);
+             }
+-        } else if (duoCarrying() && ev.getActionMasked() == ACTION_MOVE) {
++        } else if ((mDuoDragging || duoCarrying()) && ev.getActionMasked() == ACTION_MOVE) {
+             // Duo: the app is being carried (to span it or move it to the other screen); the drag does not scroll the
+             // recents list
+         } else {
+@@ -650,18 +652,21 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+         final float dy = ev.getRawY() - mDuoDownRaw.y;
+         if (!duoCarrying()) {
+             final float density = mDuoContext.getResources().getDisplayMetrics().density;
+-            if (Math.abs(dx) < 40 * density) return;   // a plain pull up stays the home / recents gesture
++            if (!mDuoDragging && Math.abs(dx) < 40 * density) return;   // a plain pull up stays the home / recents gesture
+             final com.android.quickstep.TopTaskTracker.CachedTaskInfo top = mGestureState.getRunningTask();
+             if (top == null || top.isHomeTask() || top.isRecentsTask() || top.getLegacyBaseTask() == null
+                     || top.getLegacyBaseTask().configuration == null) {
+                 mDuoCarry = false;
+                 return;
+             }
++            // From here the drag carries the app (the recents list does not scroll), whether or not its card is up yet
++            mDuoDragging = true;
+             final com.android.systemui.shared.recents.model.ThumbnailData shot =
+                     ActivityManagerWrapper.getInstance().takeTaskThumbnail(top.getTaskId());
+             if (shot == null || shot.getThumbnail() == null) {
+-                android.util.Log.d("DuoDrag", "carry: no snapshot");
+-                mDuoCarry = false;
++                // right at the start of the recents transition there may be no snapshot yet: try again on the next move
++                if (!mDuoNoShotLogged) android.util.Log.d("DuoDrag", "carry: no snapshot yet");
++                mDuoNoShotLogged = true;
+                 return;
+             }
+             if (mDuoOverlay == null) {
+@@ -707,6 +712,8 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+         // a card left up by an earlier gesture (one that ended on a path that missed it) goes
+         com.android.quickstep.util.DuoCarryOverlay.removeAny();
+         mDuoCarry = duoHalves() != null;
++        mDuoDragging = false;
++        mDuoNoShotLogged = false;
+         mDuoDownRaw.set(ev.getRawX(), ev.getRawY());
+         mDuoRestPos.set(ev.getRawX(), ev.getRawY());
+         mDuoRestSince = ev.getEventTime();
+-- 
+2.56.1
+

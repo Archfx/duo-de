@@ -1,0 +1,99 @@
+From 82dd4f34b922d217b337a5bfe3a94e8346c4cb37 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Sun, 22 Nov 2026 20:48:30 +0000
+Subject: [PATCH 12/17] Duo: a dropped app goes to its screen at once
+
+On a drop the gesture now ends without the app first growing back on the
+screen it came from, and the recents list the sideways drag scrolled is put
+back on the running task at once (the gesture waited ~0.8 s for that scroll
+to snap back). From the lift to the app on its new screen: ~0.1 s, was ~1.3 s.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I091705cd764da9f57b31d4f2a6f4103fd74323ad
+---
+ .../android/quickstep/AbsSwipeUpHandler.java    | 17 +++++++++++++++++
+ .../OtherActivityInputConsumer.java             | 12 +++++++++++-
+ 2 files changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index 00c5d49cd4..fd99671b2c 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -1613,6 +1613,10 @@ public abstract class AbsSwipeUpHandler<
+             interpolator = DECELERATE;
+         }
+ 
++        if (mDuoImmediate && endTarget == LAST_TASK) {
++            // Duo drop: the app goes to another screen right away, it does not grow back where it was first
++            duration = 0;
++        }
+         if (endTarget.isLauncher) {
+             mInputConsumerProxy.enable();
+         }
+@@ -2330,6 +2334,19 @@ public abstract class AbsSwipeUpHandler<
+     }
+ 
+     private Runnable mDuoAfterFinish;
++    private boolean mDuoImmediate;
++
++    /** Duo: the app was dropped on another screen: end the gesture back to the app without the return animation. */
++    public void onDuoDropped() {
++        mDuoImmediate = true;
++        // the sideways drag scrolled the recents list; put it back on the running task at once, else the gesture only
++        // ends once that scroll has snapped back (~0.8 s)
++        if (mRecentsView != null) {
++            final int running = mRecentsView.getRunningTaskIndex();
++            if (running >= 0) mRecentsView.setCurrentPage(running);
++        }
++        onGestureCancelled();
++    }
+     private boolean mDuoAfterFinishHandedOff;
+ 
+     /** Duo: runs {@code r} once the recents transition has finished back to the app (cancelled gesture). */
+diff --git a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+index 6c558cd122..6e6238564f 100644
+--- a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
++++ b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+@@ -119,6 +119,7 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+     private long mDuoRestSince;
+     private boolean mDuoSpanArmed;
+     private Runnable mDuoPendingDrop;
++    private int mDuoDecision = DuoDragDrop.NONE;   // of the last drop: NONE when the app stays where it was
+     private final PointF mLastPos = new PointF();
+     private int mActivePointerId = INVALID_POINTER_ID;
+ 
+@@ -530,7 +531,11 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+                         android.util.Log.d("DuoDrag", "drop after recents finish");
+                         runDuoPendingDrop();
+                     });
+-                    mInteractionHandler.onGestureCancelled();
++                    if (duoDropMoves()) {
++                        mInteractionHandler.onDuoDropped();
++                    } else {
++                        mInteractionHandler.onGestureCancelled();
++                    }
+                 } else {
+                     mInteractionHandler.updateDisplacement(getDisplacement(ev) - mStartDisplacement);
+                     mInteractionHandler.onGestureEnded(velocityPxPerMs,
+@@ -616,6 +621,10 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+         }
+     }
+ 
++    private boolean duoDropMoves() {
++        return mDuoDecision != DuoDragDrop.NONE;
++    }
++
+     private void runDuoPendingDrop() {
+         final Runnable drop = mDuoPendingDrop;
+         mDuoPendingDrop = null;
+@@ -717,6 +726,7 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+                 : DuoDragDrop.decideForPanelApp(halves, bounds.centerX() > duoWidth() / 2, x, rest, dm.density);
+         android.util.Log.d("DuoDrag", "x=" + x + " rest=" + rest + " spanned=" + spanned + " bounds=" + bounds
+                 + " decision=" + decision);
++        mDuoDecision = decision;
+         if (decision == DuoDragDrop.NONE) {
+             // Dropped where the app stays: it goes back to where it was, it does not open the recents list, when the
+             // finger was moved sideways (a plain pull up is the home / recents gesture).
+-- 
+2.56.1
+
