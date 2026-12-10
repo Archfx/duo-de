@@ -17,6 +17,9 @@ The existing `patch.sh` includes these files automatically:
   Android 16's tile loader does not fall back to the application launcher icon.
 - `device_phh_treble/0018`: retain the global charger setting in
   `phh-on-data.sh`, including before unlock. Default charging remains enabled.
+  The sysfs node is inverted (`0` charges, `1` stops). With "only when plugged
+  in" set, boot starts with charging off and the persistent `DuoPen` process
+  switches it on power connect/disconnect.
 - `platform_frameworks_base/0013`: consume complete Surface Pen firmware
   gestures in `PhoneWindowManager` and launch the app for the current user.
   Provides a permission-protected bridge to Android's screenshot implementation.
@@ -156,5 +159,6 @@ ROM's normal image target. On a Duo 2, verify:
 5. Check both writing hands, both screens, folded/unfolded and rotated modes.
 6. Check screen-off and locked input; shortcuts must not open apps/capture.
 7. Toggle charging off/on, reboot each time, and check the hardware behaviour.
+   Repeat with "only when plugged in": plug/unplug the Duo and check the pen.
 8. Connect an ordinary Microsoft keyboard; its F18/F19/F20 and Windows keys
    must retain their original behaviour. Confirm Duo 1/non-Duo behaviour too.

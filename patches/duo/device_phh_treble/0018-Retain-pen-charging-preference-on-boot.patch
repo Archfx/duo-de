@@ -4,25 +4,24 @@ Date: Sat, 5 Dec 2026 15:46:40 +0000
 Subject: [PATCH] fix(pen): retain charger setting on boot
 
 ---
- phh-on-data.sh | 8 +++++++-
- 1 file changed, 7 insertions(+), 1 deletion(-)
+ phh-on-data.sh | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
 
 diff --git a/phh-on-data.sh b/phh-on-data.sh
 index a77f66f..38b1ca8 100644
 --- a/phh-on-data.sh
 +++ b/phh-on-data.sh
-@@ -49,7 +49,13 @@ hardware=$(getprop ro.hardware)
+@@ -49,7 +49,12 @@ hardware=$(getprop ro.hardware)
  if [ "$hardware" = "surfaceduo2" ]; then
      pm uninstall -k --user 0 com.microsoft.surface.camera
      settings put global enable_freeform_support 1
 -    echo "1" >> /sys/devices/platform/soc/soc:surface_util/ms_pen_charger/ms_pen_charger
 +    # Default on; retain the Surface Pen setting before the user unlocks.
-+    pen_charge_enabled=$(settings get global duo_pen_charge_enabled)
-+    case "$pen_charge_enabled" in
-+        0) pen_charge_enabled=0 ;;
-+        *) pen_charge_enabled=1 ;;
-+    esac
-+    echo "$pen_charge_enabled" > /sys/devices/platform/soc/soc:surface_util/ms_pen_charger/ms_pen_charger
++    # The node is inverted: 0 charges, 1 stops. Plugged-only starts off; DuoPen follows power.
++    pen_charger=0
++    [ "$(settings get global duo_pen_charge_enabled)" = 0 ] && pen_charger=1
++    [ "$(settings get global duo_pen_charge_plugged_only)" = 1 ] && pen_charger=1
++    echo "$pen_charger" > /sys/devices/platform/soc/soc:surface_util/ms_pen_charger/ms_pen_charger
      chmod 777 /sys/devices/platform/soc/soc:surface_util/ms_pen_charger/ms_pen_charger
  elif [ "$hardware" = "surfaceduo" ]; then
      pm uninstall -k --user 0 com.microsoft.surface.camera
