@@ -1,4 +1,4 @@
-From 570ce226f888d3a7162b8e0435e6c1920af11267 Mon Sep 17 00:00:00 2001
+From 3eba665a368d12e3e71ee89341f11f00df109f57 Mon Sep 17 00:00:00 2001
 From: Keloran <keloran@chewedfeed.com>
 Date: Thu, 10 Dec 2026 12:13:07 +0000
 Subject: [PATCH] Duo: show the app handle without desktop mode
@@ -15,13 +15,15 @@ Change-Id: Iae5724c28f6de6103ad0cc3b3af66637b28fb326
 ---
  .../shared/desktopmode/DesktopModeStatus.java |  4 +-
  .../shared/desktopmode/DesktopStateImpl.kt    |  5 +-
- .../shared/desktopmode/DuoAppHandle.java      | 42 ++++++++++
+ .../shared/desktopmode/DuoAppHandle.java      | 62 +++++++++++++++
  .../DesktopModeVisualIndicator.java           |  7 +-
  .../desktopmode/DesktopTasksController.kt     | 29 ++++---
  .../VisualIndicatorViewContainer.kt           | 19 ++++-
  .../splitscreen/SplitScreenController.java    |  3 +-
  .../DesktopModeWindowDecorViewModel.java      | 79 +++++++++++++++++++
- 8 files changed, 165 insertions(+), 23 deletions(-)
+ .../shell/windowdecor/WindowDecoration.java   |  5 +-
+ .../windowdecor/caption/CaptionController.kt  |  8 +-
+ 10 files changed, 196 insertions(+), 25 deletions(-)
  create mode 100644 libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DuoAppHandle.java
 
 diff --git a/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DesktopModeStatus.java b/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DesktopModeStatus.java
@@ -57,10 +59,10 @@ index f6cb581c8099..0cce71a6ffb6 100644
          context.getPackageManager().hasSystemFeature(FEATURE_FREEFORM_WINDOW_MANAGEMENT)
 diff --git a/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DuoAppHandle.java b/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DuoAppHandle.java
 new file mode 100644
-index 000000000000..4016126c9aa7
+index 000000000000..427ec5f5f577
 --- /dev/null
 +++ b/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DuoAppHandle.java
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,62 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -81,6 +83,7 @@ index 000000000000..4016126c9aa7
 +
 +import android.annotation.NonNull;
 +import android.content.Context;
++import android.graphics.Rect;
 +import android.os.Build;
 +import android.provider.Settings;
 +
@@ -101,6 +104,25 @@ index 000000000000..4016126c9aa7
 +    public static boolean isEnabled(@NonNull Context context) {
 +        return DuoPanelGeometry.forDevice(Build.DEVICE) != null
 +                && Settings.Global.getInt(context.getContentResolver(), SETTING, 1) != 0;
++    }
++
++    /**
++     * Task-relative x of an app handle of {@code captionWidth}: centred on the task, except that
++     * a task spanning the hinge gets it centred on its left-screen part, so the handle and its
++     * menu don't sit across the hinge.
++     */
++    public static int captionX(@NonNull Rect taskBounds, @NonNull Rect displayBounds,
++            int captionWidth) {
++        final int centred = (taskBounds.width() - captionWidth) / 2;
++        // Stacked screens (hinge across) and full-width headers stay centred.
++        if (DuoPanelGeometry.forDevice(Build.DEVICE) == null
++                || displayBounds.width() < displayBounds.height()
++                || captionWidth * 2 > taskBounds.width()) {
++            return centred;
++        }
++        final int hinge = displayBounds.centerX();
++        if (taskBounds.left >= hinge || taskBounds.right <= hinge) return centred;
++        return Math.max(0, (hinge - taskBounds.left - captionWidth) / 2);
 +    }
 +}
 diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopModeVisualIndicator.java b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopModeVisualIndicator.java
@@ -374,6 +396,55 @@ index 52aa957a7ab0..bb094e9465a5 100644
      private void endDragToDesktop(MotionEvent ev, WindowDecorationWrapper relevantDecor) {
          DesktopModeVisualIndicator.IndicatorType resultType =
                  mDesktopTasksController.onDragPositioningEndThroughStatusBar(
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/WindowDecoration.java b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/WindowDecoration.java
+index 6f5ae5b5bcaf..f8d5e1e51733 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/WindowDecoration.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/WindowDecoration.java
+@@ -57,6 +57,7 @@ import android.window.TaskConstants;
+ import android.window.WindowContainerTransaction;
+ 
+ import com.android.internal.annotations.VisibleForTesting;
++import com.android.wm.shell.shared.desktopmode.DuoAppHandle;
+ import com.android.wm.shell.ShellTaskOrganizer;
+ import com.android.wm.shell.common.BoxShadowHelper;
+ import com.android.wm.shell.common.DisplayController;
+@@ -308,7 +309,9 @@ public abstract class WindowDecoration<T extends View & TaskFocusStateConsumer>
+                 mDisplay) + params.mCaptionTopPadding;
+         outResult.mCaptionWidth = params.mCaptionWidthId != Resources.ID_NULL
+                 ? loadDimensionPixelSize(resources, params.mCaptionWidthId) : taskBounds.width();
+-        outResult.mCaptionX = (outResult.mWidth - outResult.mCaptionWidth) / 2;
++        outResult.mCaptionX = DuoAppHandle.captionX(taskBounds,
++                mTaskInfo.getConfiguration().windowConfiguration.getMaxBounds(),
++                outResult.mCaptionWidth);
+         outResult.mCaptionY = 0;
+         outResult.mCaptionTopPadding = params.mCaptionTopPadding;
+         final Rect localCaptionBounds = new Rect(
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/CaptionController.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/CaptionController.kt
+index 494fff25ce0d..3e5018500147 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/CaptionController.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/CaptionController.kt
+@@ -31,6 +31,7 @@ import android.view.WindowManager
+ import android.window.WindowContainerTransaction
+ import com.android.app.tracing.traceSection
+ import com.android.internal.protolog.ProtoLog
++import com.android.wm.shell.shared.desktopmode.DuoAppHandle
+ import com.android.wm.shell.protolog.ShellProtoLogGroup.WM_SHELL_WINDOW_DECORATION
+ import com.android.wm.shell.windowdecor.HandleMenuController
+ import com.android.wm.shell.windowdecor.ManageWindowsMenuController
+@@ -135,7 +136,12 @@ abstract class CaptionController<T>(
+             val captionTopPadding = getCaptionTopPadding()
+             val captionHeight = getCaptionHeight()
+             val captionWidth = getCaptionWidth()
+-            val captionX = (taskBounds.width() - captionWidth) / 2
++            val captionX =
++                DuoAppHandle.captionX(
++                    taskBounds,
++                    taskInfo.getConfiguration().windowConfiguration.maxBounds,
++                    captionWidth,
++                )
+             val captionY = 0
+             val elements = occludingElements
+             val localCaptionBounds =
 -- 
 2.56.1
 
