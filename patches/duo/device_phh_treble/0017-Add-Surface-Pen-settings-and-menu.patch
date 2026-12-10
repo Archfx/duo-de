@@ -3,18 +3,20 @@ From: Codex <codex@openai.com>
 Date: Sat, 5 Dec 2026 15:45:45 +0000
 Subject: [PATCH] feat(pen): add Duo 2 settings and pen menu
 
+
 ---
- base.mk                                            |   1 +
- surface-pen/Android.bp                             |   9 +
- surface-pen/AndroidManifest.xml                    |  32 ++
- surface-pen/res/drawable/ic_pen.xml                |   4 +
- surface-pen/res/values/strings.xml                 |   4 +
- surface-pen/src/com/duode/pen/BootReceiver.java    |  26 ++
- surface-pen/src/com/duode/pen/PenActions.java      |  39 ++
- .../src/com/duode/pen/PenSettingsActivity.java     | 413 +++++++++++++++++++
- surface-pen/src/com/duode/pen/PenState.java        | 454 +++++++++++++++++++++
- .../src/com/duode/pen/ShortcutActivity.java        | 119 ++++++
- 10 files changed, 1101 insertions(+)
+ base.mk                                            |    1 
+ surface-pen/Android.bp                             |    9 
+ surface-pen/AndroidManifest.xml                    |   32 +
+ surface-pen/res/drawable/ic_pen.xml                |    4 
+ surface-pen/res/values/strings.xml                 |    4 
+ surface-pen/src/com/duode/pen/BootReceiver.java    |   25 +
+ surface-pen/src/com/duode/pen/PenActions.java      |   39 ++
+ surface-pen/src/com/duode/pen/PenApp.java          |   25 +
+ .../src/com/duode/pen/PenSettingsActivity.java     |  428 ++++++++++++++++++
+ surface-pen/src/com/duode/pen/PenState.java        |  472 ++++++++++++++++++++
+ .../src/com/duode/pen/ShortcutActivity.java        |  119 +++++
+ 11 files changed, 1158 insertions(+)
 
 diff --git a/base.mk b/base.mk
 index 2ff52b5..a55583e 100644
@@ -28,11 +30,11 @@ index 2ff52b5..a55583e 100644
  	com.microsoft.device-private \
  	com.microsoft.device-private.xml
  
-diff --git a/surface-pen/Android.bp b/surface-pen/Android.bp
+diff --git c/surface-pen/Android.bp i/surface-pen/Android.bp
 new file mode 100644
 index 0000000..b42fdb0
 --- /dev/null
-+++ b/surface-pen/Android.bp
++++ i/surface-pen/Android.bp
 @@ -0,0 +1,9 @@
 +// SPDX-License-Identifier: Apache-2.0
 +android_app {
@@ -43,11 +45,11 @@ index 0000000..b42fdb0
 +    platform_apis: true,
 +    optimize: { enabled: false },
 +}
-diff --git a/surface-pen/AndroidManifest.xml b/surface-pen/AndroidManifest.xml
+diff --git c/surface-pen/AndroidManifest.xml i/surface-pen/AndroidManifest.xml
 new file mode 100644
-index 0000000..4a77e5d
+index 0000000..76656cd
 --- /dev/null
-+++ b/surface-pen/AndroidManifest.xml
++++ i/surface-pen/AndroidManifest.xml
 @@ -0,0 +1,32 @@
 +<manifest xmlns:android="http://schemas.android.com/apk/res/android"
 +    package="com.duode.pen" android:sharedUserId="android.uid.system">
@@ -56,7 +58,7 @@ index 0000000..4a77e5d
 +    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 +    <uses-permission android:name="android.permission.STATUS_BAR_SERVICE" />
 +    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-+    <application android:label="@string/app_name" android:theme="@android:style/Theme.Material.Settings"
++    <application android:name=".PenApp" android:persistent="true" android:label="@string/app_name" android:theme="@android:style/Theme.Material.Settings"
 +        android:allowBackup="false" android:supportsRtl="true" android:icon="@drawable/ic_pen">
 +        <activity android:name=".PenSettingsActivity" android:exported="true">
 +            <intent-filter>
@@ -81,32 +83,32 @@ index 0000000..4a77e5d
 +        </receiver>
 +    </application>
 +</manifest>
-diff --git a/surface-pen/res/drawable/ic_pen.xml b/surface-pen/res/drawable/ic_pen.xml
+diff --git c/surface-pen/res/drawable/ic_pen.xml i/surface-pen/res/drawable/ic_pen.xml
 new file mode 100644
 index 0000000..71561ab
 --- /dev/null
-+++ b/surface-pen/res/drawable/ic_pen.xml
++++ i/surface-pen/res/drawable/ic_pen.xml
 @@ -0,0 +1,4 @@
 +<vector xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
 +    <path android:fillColor="#ff808080" android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75zM20.71,7.04a1,1 0,0 0,0 -1.42l-2.34,-2.34a1,1 0,0 0,-1.42 0l-1.83,1.83 3.75,3.75z" />
 +</vector>
-diff --git a/surface-pen/res/values/strings.xml b/surface-pen/res/values/strings.xml
+diff --git c/surface-pen/res/values/strings.xml i/surface-pen/res/values/strings.xml
 new file mode 100644
 index 0000000..0c8cdb7
 --- /dev/null
-+++ b/surface-pen/res/values/strings.xml
++++ i/surface-pen/res/values/strings.xml
 @@ -0,0 +1,4 @@
 +<resources>
 +    <string name="app_name">Surface Pen</string>
 +    <string name="settings_summary">Writing hand, charging and pen shortcuts</string>
 +</resources>
-diff --git a/surface-pen/src/com/duode/pen/BootReceiver.java b/surface-pen/src/com/duode/pen/BootReceiver.java
+diff --git c/surface-pen/src/com/duode/pen/BootReceiver.java i/surface-pen/src/com/duode/pen/BootReceiver.java
 new file mode 100644
-index 0000000..9a7f116
+index 0000000..27d4d43
 --- /dev/null
-+++ b/surface-pen/src/com/duode/pen/BootReceiver.java
-@@ -0,0 +1,26 @@
++++ i/surface-pen/src/com/duode/pen/BootReceiver.java
+@@ -0,0 +1,25 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +package com.duode.pen;
 +
@@ -125,19 +127,18 @@ index 0000000..9a7f116
 +                        ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
 +                        : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
 +                PackageManager.DONT_KILL_APP);
-+        // Global preference: all users see the same hardware state.
++        // Charging is applied by PenApp, which starts with this process.
 +        if (duo) {
-+            PenState.setCharge(context, PenState.chargeEnabled(context));
 +            PendingResult pending = goAsync();
 +            PenState.applyHand(context, success -> pending.finish());
 +        }
 +    }
 +}
-diff --git a/surface-pen/src/com/duode/pen/PenActions.java b/surface-pen/src/com/duode/pen/PenActions.java
+diff --git c/surface-pen/src/com/duode/pen/PenActions.java i/surface-pen/src/com/duode/pen/PenActions.java
 new file mode 100644
 index 0000000..e4d7254
 --- /dev/null
-+++ b/surface-pen/src/com/duode/pen/PenActions.java
++++ i/surface-pen/src/com/duode/pen/PenActions.java
 @@ -0,0 +1,39 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +package com.duode.pen;
@@ -178,12 +179,43 @@ index 0000000..e4d7254
 +                || (allowMenu && MENU.equals(action));
 +    }
 +}
-diff --git a/surface-pen/src/com/duode/pen/PenSettingsActivity.java b/surface-pen/src/com/duode/pen/PenSettingsActivity.java
+diff --git c/surface-pen/src/com/duode/pen/PenApp.java i/surface-pen/src/com/duode/pen/PenApp.java
 new file mode 100644
-index 0000000..b746ed5
+index 0000000..b842254
 --- /dev/null
-+++ b/surface-pen/src/com/duode/pen/PenSettingsActivity.java
-@@ -0,0 +1,413 @@
++++ i/surface-pen/src/com/duode/pen/PenApp.java
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++package com.duode.pen;
++
++import android.app.Application;
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
++
++/** Persistent so it can follow power changes for "Charge pen only when device is plugged in". */
++public final class PenApp extends Application {
++    @Override public void onCreate() {
++        super.onCreate();
++        if (!PenState.isDuo2()) return;
++        // Power broadcasts are implicit: only a runtime receiver in a live process gets them.
++        IntentFilter power = new IntentFilter(Intent.ACTION_POWER_CONNECTED);
++        power.addAction(Intent.ACTION_POWER_DISCONNECTED);
++        registerReceiver(new BroadcastReceiver() {
++            @Override public void onReceive(Context c, Intent intent) {
++                PenState.applyCharge(c, Intent.ACTION_POWER_CONNECTED.equals(intent.getAction()));
++            }
++        }, power, Context.RECEIVER_NOT_EXPORTED);
++        PenState.applyCharge(this, PenState.plugged(this));
++    }
++}
+diff --git c/surface-pen/src/com/duode/pen/PenSettingsActivity.java i/surface-pen/src/com/duode/pen/PenSettingsActivity.java
+new file mode 100644
+index 0000000..c7639b2
+--- /dev/null
++++ i/surface-pen/src/com/duode/pen/PenSettingsActivity.java
+@@ -0,0 +1,428 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +package com.duode.pen;
 +
@@ -270,18 +302,33 @@ index 0000000..b746ed5
 +        handStatus = PenUi.text(this, "", 13, true);
 +        handStatus.setPadding(PenUi.dp(this, 16), 0, PenUi.dp(this, 16), 0);
 +        handStatus.setVisibility(View.GONE); root.addView(handStatus);
++        boolean charger = new File(PenState.CHARGER).exists();
 +        LinearLayout chargeRow = PenUi.preference(this, "Charge pen",
 +                "Automatically charges Surface Slim Pen 2 when attached to a supported charging case.", null);
 +        Switch charge = PenUi.toggle(this);
++        LinearLayout pluggedRow = PenUi.preference(this, "Charge pen only when device is plugged in",
++                "Saves battery by charging the pen only while Surface Duo is plugged in.", null);
++        Switch plugged = PenUi.toggle(this);
 +        charge.setContentDescription("Charge pen"); charge.setChecked(PenState.chargeEnabled(this));
-+        charge.setEnabled(new File(PenState.CHARGER).exists());
++        charge.setEnabled(charger);
 +        charge.setOnCheckedChangeListener((button, enabled) -> {
 +            if (enabled != PenState.chargeEnabled(this) && !PenState.setCharge(this, enabled)) {
 +                charge.setChecked(PenState.chargeEnabled(this));
 +                Toast.makeText(this, "Could not change pen charging", Toast.LENGTH_LONG).show();
 +            }
++            plugged.setEnabled(charger && charge.isChecked());
++        });
++        plugged.setContentDescription("Charge pen only when device is plugged in");
++        plugged.setChecked(PenState.pluggedOnly(this));
++        plugged.setEnabled(charger && charge.isChecked());
++        plugged.setOnCheckedChangeListener((button, only) -> {
++            if (only != PenState.pluggedOnly(this) && !PenState.setPluggedOnly(this, only)) {
++                plugged.setChecked(PenState.pluggedOnly(this));
++                Toast.makeText(this, "Could not change pen charging", Toast.LENGTH_LONG).show();
++            }
 +        });
 +        chargeRow.addView(charge); root.addView(chargeRow);
++        pluggedRow.addView(plugged); root.addView(pluggedRow);
 +        section("Pen shortcuts");
 +        String[] gestures = {"single", "double", "hold"};
 +        String[] titles = {"Single click", "Double click", "Press and hold"};
@@ -597,12 +644,12 @@ index 0000000..b746ed5
 +        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
 +    }
 +}
-diff --git a/surface-pen/src/com/duode/pen/PenState.java b/surface-pen/src/com/duode/pen/PenState.java
+diff --git c/surface-pen/src/com/duode/pen/PenState.java i/surface-pen/src/com/duode/pen/PenState.java
 new file mode 100644
-index 0000000..b35b314
+index 0000000..2398cd0
 --- /dev/null
-+++ b/surface-pen/src/com/duode/pen/PenState.java
-@@ -0,0 +1,454 @@
++++ i/surface-pen/src/com/duode/pen/PenState.java
+@@ -0,0 +1,472 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +package com.duode.pen;
 +
@@ -624,6 +671,7 @@ index 0000000..b35b314
 +final class PenState {
 +    static final String CHARGER = "/sys/devices/platform/soc/soc:surface_util/ms_pen_charger/ms_pen_charger";
 +    static final String CHARGE_SETTING = "duo_pen_charge_enabled";
++    static final String PLUGGED_SETTING = "duo_pen_charge_plugged_only";
 +    private static boolean retiredPresetsRemoved;
 +    static synchronized SharedPreferences prefs(Context c) {
 +        SharedPreferences saved = c.getSharedPreferences("pen", Context.MODE_PRIVATE);
@@ -724,11 +772,28 @@ index 0000000..b35b314
 +    static boolean chargeEnabled(Context c) {
 +        return Settings.Global.getInt(c.getContentResolver(), CHARGE_SETTING, 1) == 1;
 +    }
-+    static boolean setCharge(Context c, boolean enabled) {
++    static boolean pluggedOnly(Context c) {
++        return Settings.Global.getInt(c.getContentResolver(), PLUGGED_SETTING, 0) == 1;
++    }
++    static boolean plugged(Context c) {
++        Intent battery = c.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
++        return battery != null && battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
++    }
++    static boolean setCharge(Context c, boolean enabled) { return setChargeSetting(c, CHARGE_SETTING, enabled); }
++    static boolean setPluggedOnly(Context c, boolean only) { return setChargeSetting(c, PLUGGED_SETTING, only); }
++    /** Callers only pass a changed value, so a failed write restores the opposite one. */
++    private static boolean setChargeSetting(Context c, String key, boolean value) {
++        Settings.Global.putInt(c.getContentResolver(), key, value ? 1 : 0);
++        if (applyCharge(c, plugged(c))) return true;
++        Settings.Global.putInt(c.getContentResolver(), key, value ? 0 : 1);
++        return false;
++    }
++    static boolean applyCharge(Context c, boolean plugged) {
 +        if (!isDuo2() || !new File(CHARGER).exists()) return false;
++        boolean on = chargeEnabled(c) && (!pluggedOnly(c) || plugged);
 +        try (FileOutputStream out = new FileOutputStream(CHARGER, true)) {
-+            out.write((enabled ? "1\n" : "0\n").getBytes(StandardCharsets.US_ASCII));
-+            Settings.Global.putInt(c.getContentResolver(), CHARGE_SETTING, enabled ? 1 : 0);
++            // The node is inverted (as in duo-de's libms_pen_charger): 0 charges, 1 stops.
++            out.write((on ? "0\n" : "1\n").getBytes(StandardCharsets.US_ASCII));
 +            return true;
 +        } catch (IOException | SecurityException e) {
 +            android.util.Log.w("DuoPen", "Cannot change pen charging", e);
@@ -1057,11 +1122,11 @@ index 0000000..b35b314
 +        }
 +    }
 +}
-diff --git a/surface-pen/src/com/duode/pen/ShortcutActivity.java b/surface-pen/src/com/duode/pen/ShortcutActivity.java
+diff --git c/surface-pen/src/com/duode/pen/ShortcutActivity.java i/surface-pen/src/com/duode/pen/ShortcutActivity.java
 new file mode 100644
 index 0000000..979fecf
 --- /dev/null
-+++ b/surface-pen/src/com/duode/pen/ShortcutActivity.java
++++ i/surface-pen/src/com/duode/pen/ShortcutActivity.java
 @@ -0,0 +1,119 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +package com.duode.pen;

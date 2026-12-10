@@ -30,9 +30,18 @@ start = script.index('    # Default on;')
 end = script.index('    chmod ', start)
 block = script[start:end].replace('/sys/devices/platform/soc/soc:surface_util/ms_pen_charger/ms_pen_charger', str(fixture / 'value'))
 subprocess.run(['bash', '-n'], input=block, text=True, check=True)
-for saved, expected in [('0', '0'), ('1', '1'), ('null', '1'), ('', '1'), ('unexpected', '1')]:
-    stub = 'settings() { [ "$*" = "get global duo_pen_charge_enabled" ] || exit 9; printf "%s" "$SAVED"; }\n'
+# The sysfs node is inverted: 0 charges, 1 stops.
+stub = '''settings() {
+    case "$*" in
+        "get global duo_pen_charge_enabled") printf "%s" "$SAVED" ;;
+        "get global duo_pen_charge_plugged_only") printf "%s" "$PLUGGED" ;;
+        *) exit 9 ;;
+    esac
+}
+'''
+for saved, plugged, expected in [('0', 'null', '1'), ('1', 'null', '0'), ('null', 'null', '0'), ('', '', '0'),
+                                  ('unexpected', '0', '0'), ('1', '1', '1'), ('0', '1', '1')]:
     subprocess.run(['bash', '-eu'], input=stub + block, text=True,
-                   env={**os.environ, 'SAVED': saved}, check=True)
-    assert (fixture / 'value').read_text() == expected + '\n', saved
+                   env={**os.environ, 'SAVED': saved, 'PLUGGED': plugged}, check=True)
+    assert (fixture / 'value').read_text() == expected + '\n', (saved, plugged)
 print('Charger boot tests passed')
