@@ -4,7 +4,7 @@
 <img align="left" width="120" height="auto" alt="" src="images/delogo.svg"/>
 The Surface Duo, Microsoft's dual-screen Android device, aimed to redefine mobile productivity by offering a unique form factor that combined the versatility of two screens with the familiarity of the Android operating system. Although Microsoft officially ceased updates and support for the Surface Duo line in early 2023, with AOSP GSI and the help of the open-source community, it is time to give a second life to this awesome and unique hardware.
 
-DUO-DE is a GSI variant Android ROM created for Microsoft Surface Duo devices, offering a clean AOSP experience. This build combines gapps/vanila variants of the GSI ROM from [ponces](https://github.com/ponces/treble_aosp) with desktop mode enabled + various tweaks to make it nice and smooth with the help of [thain](https://github.com/thai-ng) tweaks. All credits go to respective developers. 
+DUO-DE is a GSI variant Android ROM created for Microsoft Surface Duo devices, offering a clean AOSP experience. This build combines gapps/vanila variants of the GSI ROM from [ponces](https://github.com/ponces/treble_aosp) with desktop mode enabled + various tweaks to make it nice and smooth with the help of [thain](https://github.com/thai-ng) tweaks. All credit goes to the respective developers.
 Before you proceed, please take a moment to read [this announcement](https://github.com/Archfx/duo-de/discussions/52) regarding this project. By using this ROM, you are agreeing to the [`DISCLAIMER`](#disclaimer).
 
 
@@ -77,25 +77,25 @@ All DUO-DE releases are signed with [release keys](https://source.android.com/do
 > **Try this at your own risk and proceed with caution!**
 
 > [!TIP]
-> **Please read the release notes before performing OTA updates, Some major updates may require you to wipe user data. I highly recommend you backup your application data!**
+> **Please read the release notes before performing OTA updates. Some major updates may require you to wipe user data. We highly recommend you backup your application data!**
 
 > [!CAUTION]
-> **BACKUP** your user data before proceeding, it might prompt you to wipe the user data partition depending on your current setup.
+> **BACKUP** your user data before proceeding; it might prompt you to wipe the user data partition depending on your current setup.
 
-Following are the steps to flash this image to your surface duo.
+The following are the steps to flash this image to your Surface Duo.
 
 1. Download the release. 
 ```shell
 wget https://github.com/Archfx/duo-de/releases/download/[[version]]/aosp-arm64-ab-gapps-15.0-[[version]].img.xz
 ```
-2. Extract the compressed `*.xz` file to obtain the `*.img`. (Windows users can use something like 7-zip, Linux and Mac users can use either of the following commands with respective commandline utilities).
+2. Extract the compressed `*.xz` file to obtain the `*.img`. (Windows users can use something like 7-zip, Linux and Mac users can use either of the following commands with their respective commandline utilities).
 ```shell
 tar -xf aosp-arm64-ab-gapps-15.0-[[version]].img.xz #tar utility
 ```
 ```shell
 gunzip aosp-arm64-ab-gapps-15.0-[[version]].img.xz #gunzip utility
 ```
-3. If you are migrating from Android 12L (stock) follow this step. You need to unlock the bootloader before proceeding. Please pay attention to commands, do not copy and execute the commands blindly.
+3. If you are migrating from Android 12L (stock) follow this step. You need to unlock the bootloader before proceeding. Please pay attention to the commands, do not copy and execute the commands blindly.
 ```shell
 adb reboot fastboot
 fastboot delete-logical-partition system_ext
@@ -112,7 +112,7 @@ fastboot flash system aosp-arm64-ab-gapps-15.0-[[version]].img
 fastboot reboot 
 # upon reboot, it will prompt to wipe the user data partition.
 ```
-4. Migrating from 13/14 pixel experience, follow the below steps 
+4. Migrating from 13/14 Pixel Experience, follow the below steps 
 ```shell
 adb reboot fastboot
 fastboot flash system aosp-arm64-ab-gapps-15.0-[[version]].img
@@ -126,19 +126,22 @@ fastboot reboot
 7. Once you flash a **duo-de** version using the above steps, subsequent updates will be received using OTA. You can check updates using ``settings -> system -> system updates``.
    > If prompted to select the default updater, select `PHH treble updater` for always.
 8. Enable the ideal `Treble Settings` as outlined [here](https://github.com/Archfx/duo-de/discussions/81). 
-9. If Notifications are not showing up on Peek mode, run the following command through ADB
+9. If Notifications are not showing up in Peek mode, run the following command through ADB.
 ```shell
 adb shell cmd notification allow_listener com.thain.duo/.PeekNotificationListenerService
 ```
-10. If you wish to see future updates and feature improvements, consider _starring_ (★) the project—it motivates the development of new releases!
+10. Gboard opens in pen handwriting mode when you tap a text box, because the Duo's screen supports a pen. To get the traditional on-screen keyboard instead, open Gboard settings and turn off "Write in text fields". Microsoft SwiftKey from the Play Store is another option.
+11. If you wish to see future updates and feature improvements, consider _starring_ (★) the project—it motivates the development of new releases!
 
 ## Migrating back to 12L
 
-Ethanol10:
-I've tested this on a Duo 2, seems to work fairly consistently. You will LOSE all your data when doing this so please backup if you can!
+This method is successfully tested on both Duo1 and Duo2 consistantly. However depeding on your modifications and device status, some steps might vary.
+
+> [!CAUTION]
+> **BACKUP** You will LOSE all your data during the following process; therefore makesure to backup your data before proceeding!.
 
 1. Retrieve your Surface recovery image: https://support.microsoft.com/en-us/surface-recovery-image
-2. Follow the script below
+2. Follow the script below.
 ``` shell
 # Boot to fastboot 
 adb reboot fastboot
@@ -155,7 +158,7 @@ fastboot delete-logical-partition system_a
 fastboot reboot recovery
 ```
 3. Navigate using Vol Up/Down to "Apply update from ADB"
-4. Run the following commands
+4. Run the following commands.
 ```shell
 # replace <surface recovery image location> with file location, e.g windows would be C:/platform-tools/
 # surface_recovery.zip
@@ -164,11 +167,12 @@ adb sideload <surface recovery image location>
 5. Wipe Data
 6. Reboot
 
-Usually, one time isn't enough and you'll end up with a bootloop, follow the steps to get back into recovery to repeat from step 2.
-1. Hold Power and as soon as the device vibrates, hold Volume down
-2. Use volume buttons to select Recovery Mode and press Power to confirm
-3. When the Android logo shows up with No command underneath it, press and hold the power button, then press volume up, and release the power button. It can be a bit finnicky so experiment a little bit (try not to hold the power button for a long time you'll hard reset.)
-4. You should be back in recovery, continue earlier steps from step 2.
+Usually, one time isn't enough, and you'll end up with a bootloop; follow the steps to get back into recovery to repeat from step 2.
+
+1. Hold Power and, as soon as the device vibrates, hold Volume down.
+2. Use the volume buttons to select Recovery Mode and press Power to confirm
+3. When the Android logo shows up with No command underneath it, press and hold the power button, then press volume up, and release the power button. It can be a bit finicky, so experiment a little bit (try not to hold the power button for a long time; you'll hard reset)
+4. You should be back in recovery; continue the earlier steps from step 2.
 
 ## Issues
 Any issues, please 
@@ -177,7 +181,7 @@ Any issues, please
 ## Credits
 These people have helped this project in some way or another, so they should be the ones who receive all the credit:
 
-[phhusson](https://github.com/phhusson) [AndyYan](https://github.com/AndyCGYan) [eremitein](https://github.com/eremitein) [kdrag0n](https://github.com/kdrag0n) [Peter Cai](https://github.com/PeterCxy) [haridhayal11](https://github.com/haridhayal11) [sooti](https://github.com/sooti) [Iceows](https://github.com/Iceows) [ChonDoit](https://github.com/ChonDoit) [ponces](https://github.com/ponces) [thai-ng](https://github.com/thai-ng) [farmerbb](https://github.com/farmerbb) [Ethanol10](https://github.com/Ethanol10) [mkostersitz](https://github.com/mkostersitz)
+[phhusson](https://github.com/phhusson) [AndyYan](https://github.com/AndyCGYan) [eremitein](https://github.com/eremitein) [kdrag0n](https://github.com/kdrag0n) [Peter Cai](https://github.com/PeterCxy) [haridhayal11](https://github.com/haridhayal11) [sooti](https://github.com/sooti) [Iceows](https://github.com/Iceows) [ChonDoit](https://github.com/ChonDoit) [ponces](https://github.com/ponces) [thai-ng](https://github.com/thai-ng) [farmerbb](https://github.com/farmerbb) [Ethanol10](https://github.com/Ethanol10) [mkostersitz](https://github.com/mkostersitz) [muness](https://github.com/muness) [Keloran](https://github.com/Keloran) [RmSnwBrdr](https://github.com/RmSnwBrdr)
 
 
 ## Disclaimer
