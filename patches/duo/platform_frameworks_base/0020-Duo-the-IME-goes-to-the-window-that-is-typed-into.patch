@@ -1,0 +1,43 @@
+From 9bc9f656e90872eeb808f206578c86afacf4614a Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 24 Nov 2026 16:55:40 +0000
+Subject: [PATCH 20/26] Duo: the IME goes to the window that is typed into
+
+With an app on each screen both are fullscreen in their own display area, and
+the IME layering target was simply the topmost window that can take the IME:
+focusing a text field on one screen put the IME on the app of the other screen
+(and the show request was then refused). A window outside the display area group
+of the IME input target is no longer a layering target.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I6d4841104257357d669d109ebfbcc7036752a591
+---
+ .../core/java/com/android/server/wm/WindowState.java | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/WindowState.java b/services/core/java/com/android/server/wm/WindowState.java
+index 2f25587ee91f..844c6cf2b893 100644
+--- a/services/core/java/com/android/server/wm/WindowState.java
++++ b/services/core/java/com/android/server/wm/WindowState.java
+@@ -2576,6 +2576,18 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
+             return false;
+         }
+ 
++        // Duo two panel policy: apps on the two screens are each fullscreen in their own display area, so the topmost
++        // one would take the IME from the window the user is typing into on the other screen (or in the spanned area).
++        // A window outside the display area group of the IME input target can't be its layering target.
++        if (DuoDisplayAreaPolicyProvider.isActive() && mDisplayContent != null) {
++            final InputTarget imeInput = mDisplayContent.getImeInputTarget();
++            final WindowState imeInputWindow = imeInput != null ? imeInput.getWindowState() : null;
++            if (imeInputWindow != null && imeInputWindow != this
++                    && imeInputWindow.getRootDisplayArea() != getRootDisplayArea()) {
++                return false;
++            }
++        }
++
+         if (DEBUG_INPUT_METHOD) {
+             Slog.i(TAG_WM, "isVisibleRequestedOrAdding " + this + ": "
+                     + isVisibleRequestedOrAdding() + " isVisible: " + (isVisible()
+-- 
+2.56.1
+

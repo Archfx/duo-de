@@ -1,0 +1,83 @@
+From d6a8d7c624a0899fd4aa7b2373163f07d897b326 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 24 Nov 2026 15:38:17 +0000
+Subject: [PATCH 15/17] Duo: no taskbar over apps while both screens are in use
+
+The transient taskbar came up on every swipe from the bottom and sat over the
+screens while an app was dragged, and the app only followed the finger once the
+taskbar threshold was passed. The stock Duo has no taskbar: with both screens in
+use a swipe from the bottom now only picks the app up, goes home or opens
+recents, and the app follows the finger from the start. Home keeps its taskbar.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I3fe296203e1d51c32eede03c00c77b7261070bff
+---
+ .../com/android/quickstep/AbsSwipeUpHandler.java    | 13 ++++++++++++-
+ .../src/com/android/quickstep/InputConsumerUtils.kt |  9 ++++++++-
+ 2 files changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index 79e97a297d..d53d48d497 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -439,8 +439,9 @@ public abstract class AbsSwipeUpHandler<
+                 .getOrientationState().getLauncherDeviceProfile(gestureState.getDisplayId()));
+         initStateCallbacks();
+ 
++        // Duo: with both screens in use the swipe never brings up the taskbar (see InputConsumerUtils)
+         mIsTransientTaskbar = mDp.isTaskbarPresent && TaskbarFeatureEvaluator.INSTANCE.get(
+-                context).isTransient();
++                context).isTransient() && !duoTwoPanels();
+         mTaskbarAlreadyOpen = !isTaskbarStashed(context);
+         mIsTaskbarAllAppsOpen = isTaskbarAllAppsOpen(context);
+         mTaskbarAppWindowThreshold =
+@@ -3183,6 +3184,10 @@ public abstract class AbsSwipeUpHandler<
+      */
+     @Override
+     protected float overrideDisplacementForTransientTaskbar(float displacement) {
++        if (duoTwoPanels()) {
++            // Duo: no taskbar comes up, so the app follows the finger from the start
++            return displacement;
++        }
+         if (!shouldAllowTaskbarToAutoStash()) {
+             return displacement;
+         }
+@@ -3204,6 +3209,12 @@ public abstract class AbsSwipeUpHandler<
+         return displacement;
+     }
+ 
++    /** Duo: both screens are in use (the display is spanned over the two panels). */
++    private boolean duoTwoPanels() {
++        final android.graphics.Point size = DisplayController.INSTANCE.get(mContext).getInfo().currentSize;
++        return com.android.launcher3.util.DuoPanels.halves(size.x, size.y) != null;
++    }
++
+     private boolean shouldAllowTaskbarToAutoStash() {
+         if (refactorTaskbarUiState()) {
+             final boolean ret = newShouldAllowTaskbarToAutoStash();
+diff --git a/quickstep/src/com/android/quickstep/InputConsumerUtils.kt b/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
+index ce8dacb1f2..b3dcf15911 100644
+--- a/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
++++ b/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
+@@ -231,10 +231,17 @@ object InputConsumerUtils {
+             // If Taskbar is present, we listen for swipe or cursor hover events to unstash it.
+             if (tac != null && base !is AssistantInputConsumer) {
+                 // Present always on large screen or on small screen w/ flag
++                // Duo: with both screens in use the taskbar is not brought up over apps (as on the stock Duo, which
++                // has none); a swipe from the bottom only picks the app up, goes home or opens recents.
++                val duoTwoPanels =
++                    DisplayController.INSTANCE.get(tac).info.currentSize.let {
++                        DuoPanels.halves(it.x, it.y) != null
++                    }
+                 val useTaskbarConsumer =
+                     (tac.deviceProfile.isTaskbarPresent &&
+                         !tac.isPhoneMode &&
+-                        !tac.isInStashedLauncherState)
++                        !tac.isInStashedLauncherState &&
++                        !duoTwoPanels)
+                 if (canStartSystemGesture && useTaskbarConsumer) {
+                     reasonString.append(
+                         "%s%s%sTaskbarActivityContext != null, " +
+-- 
+2.56.1
+

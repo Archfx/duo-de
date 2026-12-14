@@ -1,0 +1,124 @@
+From ae9058a4927ad0c2b7074daa4590161f52a154a4 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Mon, 23 Nov 2026 14:43:07 +0000
+Subject: [PATCH 14/17] Duo: never leave the carried app card on screen
+
+The card of a carried app was only removed on the paths that ended the drag
+normally. A gesture that was cancelled, or whose consumer was switched while
+the app was carried (the recents animation was cancelled by a home start),
+left the card up over both screens for good, and the next gestures could not
+remove it. End the carry on those paths too, remove any card left over when a
+new gesture starts, and remove a card that has not moved for six seconds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I30ee8dfbf3325e02cbf8bf68f26e82d8ee0b4590
+---
+ .../OtherActivityInputConsumer.java           |  6 ++++++
+ .../quickstep/util/DuoCarryOverlay.java       | 19 +++++++++++++++++++
+ 2 files changed, 25 insertions(+)
+
+diff --git a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+index ab4e6aee43..50667c733f 100644
+--- a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
++++ b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+@@ -522,6 +522,7 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+         boolean isCanceled = ev.getActionMasked() == ACTION_CANCEL;
+         if (mPassedWindowMoveSlop && mInteractionHandler != null) {
+             if (isCanceled) {
++                duoCarryEnd();
+                 mInteractionHandler.onGestureCancelled();
+             } else {
+                 mVelocityTracker.computeCurrentVelocity(PX_PER_MS);
+@@ -589,6 +590,7 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+                     mActiveCallbacks.addListener(mCleanupHandler);
+                 }
+             }
++            duoCarryEnd();
+             onConsumerAboutToBeSwitched();
+             onInteractionGestureFinished();
+         }
+@@ -614,6 +616,7 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+     @Override
+     public void onConsumerAboutToBeSwitched() {
+         Preconditions.assertUIThread();
++        if (mDuoPendingDrop == null) duoCarryEnd();   // Duo: no card is left behind by a switched gesture
+         if (mInteractionHandler != null) {
+             // The consumer is being switched while we are active. Set up the shared state to be
+             // used by the next animation
+@@ -675,6 +678,7 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+     /** Duo: the carry ended without a drop: the app's own window is shown again. */
+     private void duoCarryEnd() {
+         if (!duoCarrying()) return;
++        android.util.Log.d("DuoDrag", "carry: end");
+         mDuoOverlay.remove();
+         if (mInteractionHandler != null) mInteractionHandler.setDuoHideApp(false);
+     }
+@@ -700,6 +704,8 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+     }
+ 
+     private void duoDragDown(MotionEvent ev) {
++        // a card left up by an earlier gesture (one that ended on a path that missed it) goes
++        com.android.quickstep.util.DuoCarryOverlay.removeAny();
+         mDuoCarry = duoHalves() != null;
+         mDuoDownRaw.set(ev.getRawX(), ev.getRawY());
+         mDuoRestPos.set(ev.getRawX(), ev.getRawY());
+diff --git a/quickstep/src/com/android/quickstep/util/DuoCarryOverlay.java b/quickstep/src/com/android/quickstep/util/DuoCarryOverlay.java
+index 5017d4ed3d..c3abfe06de 100644
+--- a/quickstep/src/com/android/quickstep/util/DuoCarryOverlay.java
++++ b/quickstep/src/com/android/quickstep/util/DuoCarryOverlay.java
+@@ -40,6 +40,18 @@ import android.widget.ImageView;
+  */
+ public final class DuoCarryOverlay {
+     private static final float MIN_SCALE = 0.55f;
++    /** A card left up this long without the finger moving is stale (its gesture ended on a path that missed it). */
++    private static final long STALE_MS = 6000;
++
++    /** The card on show, if any: one at a time, whichever gesture put it up. */
++    private static DuoCarryOverlay sShowing;
++
++    /** Removes any card still on show (a new gesture starts with none). */
++    public static void removeAny() {
++        if (sShowing != null) sShowing.remove();
++    }
++
++    private final Runnable mStaleCheck = this::remove;
+ 
+     private final Context mContext;
+     private final WindowManager mWindowManager;
+@@ -60,6 +72,7 @@ public final class DuoCarryOverlay {
+     /** Shows {@code snapshot} where the app is ({@code bounds}, display coordinates). */
+     public void show(Bitmap snapshot, Rect bounds) {
+         if (mRoot != null || snapshot == null || bounds.isEmpty()) return;
++        removeAny();
+         mStart.set(bounds);
+         mRoot = new FrameLayout(mContext);
+         mCard = new ImageView(mContext);
+@@ -92,11 +105,15 @@ public final class DuoCarryOverlay {
+         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+         lp.setTitle("DuoCarry");
+         mWindowManager.addView(mRoot, lp);
++        sShowing = this;
++        mRoot.postDelayed(mStaleCheck, STALE_MS);
+     }
+ 
+     /** The finger moved {@code dx, dy} px from where the drag started: the card follows it. */
+     public void move(float dx, float dy) {
+         if (mCard == null) return;
++        mRoot.removeCallbacks(mStaleCheck);
++        mRoot.postDelayed(mStaleCheck, STALE_MS);
+         // full size at the start, smaller the further it is carried (about 0.6 a screen width away)
+         final float scale = Math.max(MIN_SCALE, 1f - Math.abs(dx) / (mStart.width() * 2.5f));
+         place(dx, dy, scale);
+@@ -137,7 +154,9 @@ public final class DuoCarryOverlay {
+     }
+ 
+     public void remove() {
++        if (sShowing == this) sShowing = null;
+         if (mRoot == null) return;
++        mRoot.removeCallbacks(mStaleCheck);
+         mWindowManager.removeViewImmediate(mRoot);
+         mRoot = null;
+         mCard = null;
+-- 
+2.56.1
+

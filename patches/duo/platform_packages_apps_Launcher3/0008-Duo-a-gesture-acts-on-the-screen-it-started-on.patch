@@ -1,0 +1,148 @@
+From ca64c318a708490e6e790aca317e36024bada295 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Fri, 30 Oct 2026 23:35:29 +0000
+Subject: [PATCH 08/17] Duo: a gesture acts on the screen it started on
+
+The running task of a gesture is the topmost visible task on the touched screen, or home when that screen
+shows home, and an unfocused launcher on that screen uses the normal launcher input consumer, so swiping up on
+an empty screen opens the overview there while an app stays focused on the other screen.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Change-Id: If8a617b76dc683af0ed6cc2ca3fb2f635dcd9a6b
+---
+ .../android/quickstep/InputConsumerUtils.kt   | 27 +++++++++++-
+ .../com/android/quickstep/TopTaskTracker.java | 44 +++++++++++++++++++
+ .../quickstep/TouchInteractionService.java    |  7 +++
+ 3 files changed, 76 insertions(+), 2 deletions(-)
+
+diff --git a/quickstep/src/com/android/quickstep/InputConsumerUtils.kt b/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
+index ece5b39bc6..ce8dacb1f2 100644
+--- a/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
++++ b/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
+@@ -25,6 +25,8 @@ import com.android.launcher3.statemanager.BaseState
+ import com.android.launcher3.statemanager.StatefulContainer
+ import com.android.launcher3.taskbar.TaskbarDesktopExperienceFlags.enableAutoStashConnectedDisplayTaskbar
+ import com.android.launcher3.taskbar.TaskbarManager
++import com.android.launcher3.util.DisplayController
++import com.android.launcher3.util.DuoPanels
+ import com.android.launcher3.util.LockedUserState.Companion.get
+ import com.android.quickstep.inputconsumers.AccessibilityInputConsumer
+ import com.android.quickstep.inputconsumers.AssistantInputConsumer
+@@ -561,10 +563,19 @@ object InputConsumerUtils {
+         // with shell-transitions, home is resumed during recents animation, so
+         // explicitly check against recents animation too.
+         // Home is always running and isn't resumed when home shows behind desktop.
++        // Duo: with home on one screen and an app on the other, Launcher stays resumed, but a gesture made on the screen
++        // that runs an app (the running task is already the one of the gesture's screen) is that app's gesture.
++        val duoGestureOnApp =
++            runningTask != null &&
++                !runningTask.isHomeTask &&
++                DisplayController.INSTANCE.get(context).info.currentSize.let {
++                    DuoPanels.overviewPanel(it.x, it.y) != null
++                }
+         val launcherResumedThroughShellTransition =
+             containerInterface.isResumed() &&
+                 !previousGestureState.isRecentsAnimationRunning &&
+-                !desktopState.shouldShowHomeBehindDesktop
++                !desktopState.shouldShowHomeBehindDesktop &&
++                !duoGestureOnApp
+ 
+         // If a task fragment within Launcher is resumed
+         val launcherChildActivityResumed =
+@@ -750,7 +761,19 @@ object InputConsumerUtils {
+             else "%sall overview focus conditions failed",
+             SUBSTRING_PREFIX,
+         )
+-        return if (hasWindowFocus || isPreviousGestureAnimatingToLauncher || isInLiveTileMode) {
++        // Duo: with an app focused on the other screen the launcher never has window focus, yet the screen the gesture
++        // started on shows home: it is the launcher's gesture, not "go home from an app".
++        val duoPanelShowsHome =
++            gestureState.runningTask?.isHomeTask == true &&
++                container.deviceProfile.deviceProperties.let {
++                    DuoPanels.overviewPanel(it.widthPx, it.heightPx) != null
++                }
++        return if (
++            hasWindowFocus ||
++                duoPanelShowsHome ||
++                isPreviousGestureAnimatingToLauncher ||
++                isInLiveTileMode
++        ) {
+             reasonString.append(
+                 "%soverview should have focus, using LauncherInputConsumer",
+                 SUBSTRING_PREFIX,
+diff --git a/quickstep/src/com/android/quickstep/TopTaskTracker.java b/quickstep/src/com/android/quickstep/TopTaskTracker.java
+index 62fd14c174..d8d0cd0247 100644
+--- a/quickstep/src/com/android/quickstep/TopTaskTracker.java
++++ b/quickstep/src/com/android/quickstep/TopTaskTracker.java
+@@ -467,6 +467,50 @@ public class TopTaskTracker extends ISplitScreenListener.Stub implements TaskSta
+             mActiveDeskId = activeDeskId;
+         }
+ 
++        /**
++         * Duo: the running task for a gesture that started on one screen is the topmost visible task on that screen,
++         * or the home task when the screen shows home, not the task that happens to hold focus on the other screen.
++         * Only possible with the plain task list; with shell top task tracking this returns itself.
++         *
++         * @param panel the {left, top, right, bottom} rect of the screen the gesture started on
++         */
++        public CachedTaskInfo restrictedToPanel(int[] panel) {
++            if (mAllCachedTasks == null || mAllCachedTasks.isEmpty() || mContext == null) {
++                return this;
++            }
++            TaskInfo chosen = null;
++            TaskInfo home = null;
++            // The cached list can hold stale visibility (a minimized task still reads visible): ask for fresh state
++            final java.util.Set<Integer> visibleIds = new java.util.HashSet<>();
++            final RunningTaskInfo[] fresh = TraceHelper.allowIpcs("duo.visibleTasks", () ->
++                    ActivityManagerWrapper.getInstance().getRunningTasks(false /* filterOnlyVisibleRecents */));
++            if (fresh != null) {
++                for (RunningTaskInfo r : fresh) {
++                    if (r.isVisible()) visibleIds.add(r.taskId);
++                }
++            }
++            for (TaskInfo t : mAllCachedTasks) {
++                if (TopTaskTracker.isHomeTask(t)) {
++                    if (home == null) home = t;
++                    continue;
++                }
++                if (!visibleIds.contains(t.taskId)) continue;
++                final android.graphics.Rect b = t.configuration.windowConfiguration.getBounds();
++                final int cx = b.centerX();
++                final boolean spans = b.width() > 1.5f * (panel[2] - panel[0]);
++                if (spans || (cx >= panel[0] && cx < panel[2])) {
++                    chosen = t;
++                    break;
++                }
++            }
++            if (chosen == null) chosen = home;
++            if (chosen == null || chosen == mTopTask) return this;
++            final List<TaskInfo> reordered = new java.util.ArrayList<>(mAllCachedTasks);
++            reordered.remove(chosen);
++            reordered.add(0, chosen);
++            return new CachedTaskInfo(reordered, mContext, mDisplayId, mActiveDeskId);
++        }
++
+         /**
+          * Returns the "base" task that is used the as the representative running task of the set
+          * of tasks initially provided.
+diff --git a/quickstep/src/com/android/quickstep/TouchInteractionService.java b/quickstep/src/com/android/quickstep/TouchInteractionService.java
+index 5d07c1d4cf..7a1ff49e1f 100644
+--- a/quickstep/src/com/android/quickstep/TouchInteractionService.java
++++ b/quickstep/src/com/android/quickstep/TouchInteractionService.java
+@@ -1328,6 +1328,13 @@ public class TouchInteractionService extends Service {
+                     displayId,
+                     ActiveGestureLog.INSTANCE.incrementLogId());
+             taskInfo = TopTaskTracker.INSTANCE.get(this).getCachedTopTask(false, displayId);
++            // Duo: a gesture on one screen acts on that screen's app (or home), whatever holds focus
++            // the whole display: the size of this service's window follows the screen that holds focus
++            final android.graphics.Point duoSize = DisplayController.INSTANCE.get(this).getInfo().currentSize;
++            final int[] duoPanel = DuoPanels.overviewPanel(duoSize.x, duoSize.y);
++            if (duoPanel != null) {
++                taskInfo = taskInfo.restrictedToPanel(duoPanel);
++            }
+             gestureState.updateRunningTask(taskInfo);
+         }
+         gestureState.setTrackpadGestureType(trackpadGestureType);
+-- 
+2.56.1
+

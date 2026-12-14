@@ -1,0 +1,61 @@
+From a46d721af969a0e69f848f2bf084f93fdaa43546 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Wed, 2 Dec 2026 22:06:47 +0000
+Subject: [PATCH 17/17] Duo: only pick up an app from its own screen
+
+A pull up on the screen showing home moved the app from the other screen
+there (seen with Microsoft Launcher as home). An app on one screen is now
+only carried and dropped by a gesture that started on that screen.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I4919b0a1e7ef60398f21f02f5b499efce3f4ec53
+---
+ .../OtherActivityInputConsumer.java            | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+index 8b5f0a610b..c514e1d692 100644
+--- a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
++++ b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+@@ -659,6 +659,10 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+                 mDuoCarry = false;
+                 return;
+             }
++            if (!duoStartedOnApp(top.getLegacyBaseTask().configuration.windowConfiguration.getBounds())) {
++                mDuoCarry = false;
++                return;
++            }
+             // From here the drag carries the app (the recents list does not scroll), whether or not its card is up yet
+             mDuoDragging = true;
+             final com.android.systemui.shared.recents.model.ThumbnailData shot =
+@@ -720,6 +724,16 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+         mDuoSpanArmed = false;
+     }
+ 
++    /**
++     * Whether the gesture started on the screen of an app with these bounds. An app on one screen is only picked up from
++     * its own screen; a pull up on the other screen (home showing there) must not carry it over.
++     */
++    private boolean duoStartedOnApp(android.graphics.Rect bounds) {
++        if (bounds.width() > duoWidth() / 2 + 10) return true;   // spanned: either screen
++        final boolean downRight = mDuoDownRaw.x > duoWidth() / 2;
++        return downRight == (bounds.centerX() > duoWidth() / 2);
++    }
++
+     /** The two panel rects of the whole display (not of the window this service happens to be sized to), or null. */
+     private int[][] duoHalves() {
+         final android.graphics.Point real = duoRealSize();
+@@ -792,6 +806,10 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+         }
+         final android.graphics.Rect bounds = top.getLegacyBaseTask().configuration.windowConfiguration.getBounds();
+         final boolean spanned = bounds.width() > halves[0][2] - halves[0][0] + 10;
++        if (!spanned && !duoStartedOnApp(bounds)) {
++            android.util.Log.d("DuoDrag", "no drop: started on the other screen than the app");
++            return null;
++        }
+         final float x = ev.getRawX();
+         final long rest = duoRestMs(ev);
+         final int decision = spanned
+-- 
+2.56.1
+
