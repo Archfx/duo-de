@@ -35,12 +35,16 @@
 
   <project path="treble_adapter" name="ponces/treble_adapter" remote="github" revision="master" />
 
-  <project path="vendor/hardware_overlay" name="TrebleDroid/vendor_hardware_overlay" remote="github" revision="pie" />
+  <project path="vendor/hardware_overlay" name="TrebleDroid/vendor_hardware_overlay" remote="github" revision="main" />
   <project path="vendor/interfaces" name="TrebleDroid/vendor_interfaces" remote="github" revision="android-16.0" />
   <project path="vendor/magisk" name="phhusson/vendor_magisk" remote="github" revision="android-10.0" />
   <project path="vendor/ponces" name="Ethanol10/vendor_ponces" remote="github" revision="android-16.0" />
 
   <!-- Gapps -->
   <project path="vendor/gapps" name="vendor_gapps" remote="azure" revision="android-16.0" clone-depth="1" />
+
+  <!-- OpenEUICC-->
+  <project path="packages/openeuicc/openeuicc" name="Ethanol10/openeuicc" remote="github" revision="master" clone-depth="1" />
+  <project path="packages/openeuicc/dependencies" name="Ethanol10/android_prebuilts_openeuicc-deps" remote="github" revision="master" clone-depth="1" />
 </manifest>
   
