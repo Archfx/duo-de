@@ -53,6 +53,12 @@ DUO-DE works smoothly on both [Surface Duo (Gen1)](https://support.microsoft.com
 
 The Surface Duo 2 reverse-engineering effort was led by [Ethanol10](https://github.com/Ethanol10), with several significant contributions from [mkostersitz](https://github.com/mkostersitz). Thanks to their efforts, the previously outstanding Duo 2 issues have been resolved. Discussions and technical details about the reverse-engineering work are available [here](https://github.com/Archfx/duo-de/discussions/54).
 
+## eSIM Support
+OpenEUICC has been applied to handle the eSIM for this ROM. Testing has been done on Duo 2, but as with most things you will need to test it on a case-by-case basis. 
+In the case where the notification "SIM 2 is not allowed" shows up, try modify the Preferred Network Type inside the SIM settings and reboot the phone (e.g In Australia, 3G/2G networks 
+are disabled, so enabling anything outside NR/LTE will break and throw the aforementioned notification).
+
+Automatic eSIM installation doesn't seem to work, but you should be able to fallback to a QR code installation/Manual Installation.
 
 ## Benchmarks
 
@@ -138,7 +144,7 @@ adb shell cmd notification allow_listener com.thain.duo/.PeekNotificationListene
 This method is successfully tested on both Duo1 and Duo2 consistantly. However depeding on your modifications and device status, some steps might vary.
 
 > [!CAUTION]
-> **BACKUP** You will LOSE all your data during the following process; therefore makesure to backup your data before proceeding!.
+> **BACKUP** You WILL LOSE all your data during the following process; Make sure to backup your data before proceeding!.
 
 1. Retrieve your Surface recovery image: https://support.microsoft.com/en-us/surface-recovery-image
 2. Follow the script below.

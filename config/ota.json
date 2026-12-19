@@ -1,20 +1,20 @@
 {
-  "version": "v2026.12.13",
-  "date": "1797086620",
+  "version": "v2026.12.19",
+  "date": "1797675310",
   "variants": [
     {
       "name": "treble_arm64_bgN",
-      "size": "1523363652",
-      "xz_sha256": "925da473819402776e278561ca737007f4e2892c275c2c15b3230c5804fc5adc",
-      "sha256": "d19fde489a7af1826322d7313f8f668350192969d85c7e29a13251b109bcc89a",
-      "url": "https://github.com/archfx/duo-de/releases/download/v2026.12.13/aosp-arm64-ab-gapps-16.0-20261213.img.xz"
+      "size": "1528291116",
+      "xz_sha256": "b72aa3dee08e8323b000f57bb0160c86bd6d098b669e3e03968f196dfb385603",
+      "sha256": "f2df2703bebd04f2bfd03324e0bf13e648ae573c50b5cd827a921f1e1a270b05",
+      "url": "https://github.com/archfx/duo-de/releases/download/v2026.12.19/aosp-arm64-ab-gapps-16.0-20261219.img.xz"
     },
     {
       "name": "treble_arm64_bvN",
-      "size": "818108876",
-      "xz_sha256": "d69f76e8a103fcefae43be56d84523363953ddab6edd83d409dc30c0fc3957a6",
-      "sha256": "c5fcc221d07b768f1f13c619e3d7aae25c023e7786f736c5f63a0cb2363afe73",
-      "url": "https://github.com/archfx/duo-de/releases/download/v2026.12.13/aosp-arm64-ab-vanilla-16.0-20261213.img.xz"
+      "size": "823110724",
+      "xz_sha256": "e4de4e266d7ded18d55fdeb16159ea7e34e67e5f7b3cf0e1cc0502acc6114809",
+      "sha256": "7be2ecfb02be7f9001b0455d6f04089644306c4371a9c7341a809848ed67bb40",
+      "url": "https://github.com/archfx/duo-de/releases/download/v2026.12.19/aosp-arm64-ab-vanilla-16.0-20261219.img.xz"
     }
   ]
 }

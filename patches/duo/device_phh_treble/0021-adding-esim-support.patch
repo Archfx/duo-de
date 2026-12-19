@@ -1,7 +1,7 @@
 From d79f4433506dfa0d3a12dd9250894a5cc33fd412 Mon Sep 17 00:00:00 2001
 From: ethan <ethangoh98@gmail.com>
 Date: Tue, 22 November 2026 11:17:02 +1100
-Subject: [PATCH] Adds eSIM support through OpenEUICC and hardware feature
+Subject: [PATCH] Adds eSIM support through OpenEUICC and hardware features
 
 diff --git a/base.mk b/base.mk
 index a55583e..80b130e 100644
