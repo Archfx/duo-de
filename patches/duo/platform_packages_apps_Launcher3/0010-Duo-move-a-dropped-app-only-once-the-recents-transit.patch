@@ -1,0 +1,91 @@
+From 2f31d19fa1ea4a97588dfaa2b720a6462f528546 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Sun, 22 Nov 2026 19:56:24 +0000
+Subject: [PATCH 10/17] Duo: move a dropped app only once the recents
+ transition has finished
+
+The task was reparented while the shell was still finishing the recents
+transition, which left a stale splash on the screen the app left. The drop
+now runs from the recents controller finish callback.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I3f384268131b46dce264f0ad500bc4d284cf935c
+---
+ .../android/quickstep/AbsSwipeUpHandler.java  | 21 ++++++++++++++++++-
+ .../OtherActivityInputConsumer.java           | 13 ++++++++++++
+ 2 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index cac4a95ded..00c5d49cd4 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -2329,12 +2329,31 @@ public abstract class AbsSwipeUpHandler<
+         return mCanceled;
+     }
+ 
++    private Runnable mDuoAfterFinish;
++    private boolean mDuoAfterFinishHandedOff;
++
++    /** Duo: runs {@code r} once the recents transition has finished back to the app (cancelled gesture). */
++    public void setDuoAfterFinish(Runnable r) {
++        mDuoAfterFinish = r;
++        mDuoAfterFinishHandedOff = false;
++    }
++
++    /** Duo: whether the runnable of {@link #setDuoAfterFinish} was handed to the recents controller. */
++    public boolean isDuoAfterFinishHandedOff() {
++        return mDuoAfterFinishHandedOff;
++    }
++
+     @UiThread
+     private void resumeLastTask() {
+         if (mRecentsAnimationController != null) {
++            // Duo: a drop (span / move) is carried out only once the recents transition is really finished, else the
++            // task is reparented during the finish and Launcher leaves its splash on the screen the app left.
++            final Runnable duoAfterFinish = mDuoAfterFinish;
++            mDuoAfterFinish = null;
++            mDuoAfterFinishHandedOff = duoAfterFinish != null;
+             mRecentsAnimationController.finish(
+                     /* toHome= */ false,
+-                    /* onFinishComplete= */ null,
++                    /* onFinishComplete= */ duoAfterFinish,
+                     /* reason= */ new ActiveGestureLog.CompoundString(
+                             "AbsSwipeUpHandler.resumeLastTask"));
+         }
+diff --git a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+index 0b3154596d..5b6eff6a6f 100644
+--- a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
++++ b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+@@ -526,6 +526,10 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+                     // Duo: the app was dropped on the hinge or the other screen, it goes back to where it was and
+                     // is then spanned or moved once the gesture animation is done.
+                     mDuoPendingDrop = duoDrop;
++                    mInteractionHandler.setDuoAfterFinish(() -> {
++                        android.util.Log.d("DuoDrag", "drop after recents finish");
++                        runDuoPendingDrop();
++                    });
+                     mInteractionHandler.onGestureCancelled();
+                 } else {
+                     mInteractionHandler.updateDisplacement(getDisplacement(ev) - mStartDisplacement);
+@@ -601,9 +605,18 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+     private void onInteractionGestureFinished() {
+         Preconditions.assertUIThread();
+         removeListener();
++        final boolean duoHandedOff = mInteractionHandler != null
++                && mInteractionHandler.isDuoAfterFinishHandedOff();
+         mInteractionHandler = null;
+         cleanupAfterGesture();
+         mOnCompleteCallback.accept(this);
++        if (!duoHandedOff) {
++            // no recents transition to wait for (it never started): drop now
++            runDuoPendingDrop();
++        }
++    }
++
++    private void runDuoPendingDrop() {
+         final Runnable drop = mDuoPendingDrop;
+         mDuoPendingDrop = null;
+         if (drop != null) drop.run();
+-- 
+2.56.1
+

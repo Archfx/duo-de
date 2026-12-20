@@ -4,10 +4,10 @@ Date: Thu, 10 October 2026 8:43:02 +1100
 Subject: [PATCH] Skip invalid IDs, check for valid context or exit early.
 
 diff --git a/src/com/android/launcher3/accessibility/LauncherAccessibilityDelegate.java b/src/com/android/launcher3/accessibility/LauncherAccessibilityDelegate.java
-index df34ccf090..1704a2104f 100644
+index 094f792c653a936beeb6c6ffbae1d4f20e7d8a87..9e037988c45c90d70ddb8ff8604769a4bb08c841 100644
 --- a/src/com/android/launcher3/accessibility/LauncherAccessibilityDelegate.java
 +++ b/src/com/android/launcher3/accessibility/LauncherAccessibilityDelegate.java
-@@ -396,7 +396,8 @@ public class LauncherAccessibilityDelegate extends BaseAccessibilityDelegate<Lau
+@@ -411,7 +411,8 @@ public class LauncherAccessibilityDelegate extends BaseAccessibilityDelegate<Lau
              screenIndex++;
          }
  
@@ -18,7 +18,7 @@ index df34ccf090..1704a2104f 100644
          }
  
 diff --git a/src/com/android/launcher3/util/ActivityOptionsWrapper.java b/src/com/android/launcher3/util/ActivityOptionsWrapper.java
-index ec380af9c5..6f174c91fe 100644
+index 279390a00bfdffdc9e3a1f02b98fa66a39ae4c97..2d9fcbe7c10d35bee7a161037ee58e14b7473ce4 100644
 --- a/src/com/android/launcher3/util/ActivityOptionsWrapper.java
 +++ b/src/com/android/launcher3/util/ActivityOptionsWrapper.java
 @@ -42,6 +42,7 @@ public class ActivityOptionsWrapper {
@@ -41,4 +41,6 @@ index ec380af9c5..6f174c91fe 100644
 +
          String mode = "freeform";
          int windowMode;
-         Boolean isTabletMode = ActivityContext.lookupContext(this.context).getDeviceProfile().isTablet;
+         Boolean isTabletMode = ActivityContext.lookupContext(this.context).getDeviceProfile().getDeviceProperties().isTablet();
+-- 
+2.43.0

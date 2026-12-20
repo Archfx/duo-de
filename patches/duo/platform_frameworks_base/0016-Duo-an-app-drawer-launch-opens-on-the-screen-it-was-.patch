@@ -1,0 +1,57 @@
+From b9f15239eb1c18c3bf58f5d50f87ed9257a27d12 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Mon, 23 Nov 2026 14:43:07 +0000
+Subject: [PATCH 16/26] Duo: an app drawer launch opens on the screen it was
+ tapped on
+
+Launcher3 names the display in the launch options of an app drawer launch.
+That picked the display's default (spanned) task area before the two panel
+policy could pick the panel from the tapped icon, so an app opened from the
+drawer on one screen came up spanned. A launch that only names the default
+display now still gets the panel of its source bounds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I7b617917c787980b55eae048746454ec35bd1187
+---
+ .../java/com/android/server/wm/LaunchParamsUtil.java | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/services/core/java/com/android/server/wm/LaunchParamsUtil.java b/services/core/java/com/android/server/wm/LaunchParamsUtil.java
+index 7055fcc381de..f3e7687c024a 100644
+--- a/services/core/java/com/android/server/wm/LaunchParamsUtil.java
++++ b/services/core/java/com/android/server/wm/LaunchParamsUtil.java
+@@ -313,6 +313,7 @@ class LaunchParamsUtil {
+         }
+ 
+         // If task display area is not specified in options - try display id
++        boolean duoDisplayIdOnly = false;
+         if (taskDisplayArea == null) {
+             final int optionLaunchId =
+                     options != null ? options.getLaunchDisplayId() : INVALID_DISPLAY;
+@@ -321,16 +322,19 @@ class LaunchParamsUtil {
+                         .getDisplayContent(optionLaunchId);
+                 if (dc != null) {
+                     taskDisplayArea = dc.getDefaultTaskDisplayArea();
++                    duoDisplayIdOnly = optionLaunchId == DEFAULT_DISPLAY;
+                     logger.accept("display-from-option=" + optionLaunchId);
+                 }
+             }
+         }
+ 
+-        // Duo two panel policy: a launcher icon opens its app on the panel it was tapped on.
+-        if (taskDisplayArea == null) {
+-            taskDisplayArea = DuoDisplayAreaPolicyProvider.panelForLaunch(
++        // Duo two panel policy: a launcher icon opens its app on the panel it was tapped on. A launcher that only names
++        // the display (Launcher3 does for its app drawer) has not picked a task area on it, so the panel still applies.
++        if (taskDisplayArea == null || duoDisplayIdOnly) {
++            final TaskDisplayArea panel = DuoDisplayAreaPolicyProvider.panelForLaunch(
+                     supervisor.mRootWindowContainer.getDefaultDisplay(), source, activityRecord, task);
+-            if (taskDisplayArea != null) {
++            if (panel != null) {
++                taskDisplayArea = panel;
+                 logger.accept("display-area-from-source-bounds=" + taskDisplayArea);
+             }
+         }
+-- 
+2.56.1
+

@@ -1,0 +1,134 @@
+From d617f12a1629dfd141f7d96cb53ad1caa48279b2 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Thu, 29 Oct 2026 22:15:06 +0000
+Subject: [PATCH 07/17] Duo: lay the overview out on the screen the gesture
+ started on
+
+Quickstep sized every task as the whole spanned display and centred the grid on it, so recents
+always filled the right half. Remember the screen the gesture starts on and size the tasks and
+the grid to that panel. Also used by the fallback recents of a third party launcher.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Change-Id: Ie5344e1acc364758b559956a8617d1397c97cf42
+---
+ .../quickstep/BaseContainerInterface.java        | 15 +++++++++++++++
+ .../quickstep/TouchInteractionService.java       |  4 ++++
+ .../com/android/quickstep/views/RecentsView.java |  5 +++++
+ src/com/android/launcher3/util/DuoPanels.java    | 16 ++++++++++++++++
+ 4 files changed, 40 insertions(+)
+
+diff --git a/quickstep/src/com/android/quickstep/BaseContainerInterface.java b/quickstep/src/com/android/quickstep/BaseContainerInterface.java
+index 5733c69805..278c4323cc 100644
+--- a/quickstep/src/com/android/quickstep/BaseContainerInterface.java
++++ b/quickstep/src/com/android/quickstep/BaseContainerInterface.java
+@@ -59,6 +59,7 @@ import com.android.launcher3.taskbar.TaskbarInteractor;
+ import com.android.launcher3.taskbar.TaskbarUiState;
+ import com.android.launcher3.taskbar.TaskbarUiStateMonitor;
+ import com.android.launcher3.util.DisplayController;
++import com.android.launcher3.util.DuoPanels;
+ import com.android.launcher3.util.WindowBounds;
+ import com.android.launcher3.views.ScrimColors;
+ import com.android.launcher3.views.ScrimColorsEvaluator;
+@@ -476,6 +477,12 @@ public abstract class BaseContainerInterface<STATE_TYPE extends BaseState<STATE_
+     public static void getTaskDimension(DeviceProfile dp, PointF out) {
+         out.x = dp.getDeviceProperties().getWidthPx();
+         out.y = dp.getDeviceProperties().getHeightPx();
++        int[] duoPanel = dp.getDeviceProperties().isTablet()
++                ? DuoPanels.overviewPanel((int) out.x, (int) out.y) : null;
++        if (duoPanel != null) {
++            // Duo: a task is as wide as the screen it runs on, not the spanned display
++            out.x = duoPanel[2] - duoPanel[0];
++        }
+         if (dp.getDeviceProperties().isTablet()
+                 && !dp.getTaskbarProfile().isTransientTaskbar()) {
+             out.y -= dp.getTaskbarProfile().getHeight();
+@@ -492,6 +499,14 @@ public abstract class BaseContainerInterface<STATE_TYPE extends BaseState<STATE_
+         int sideMargin = dp.getOverviewProfile().getGridSideMargin();
+ 
+         outRect.set(0, 0, dp.getDeviceProperties().getWidthPx(), dp.getDeviceProperties().getHeightPx());
++        int[] duoPanel = dp.getDeviceProperties().isTablet()
++                ? DuoPanels.overviewPanel(outRect.width(), outRect.height()) : null;
++        if (duoPanel != null) {
++            // Duo: the overview lives on the screen the gesture started on
++            outRect.set(duoPanel[0], duoPanel[1], duoPanel[2], duoPanel[3]);
++            outRect.inset(sideMargin, insets.top + topMargin, sideMargin, Math.max(insets.bottom, bottomMargin));
++            return;
++        }
+         outRect.inset(Math.max(insets.left, sideMargin), insets.top + topMargin,
+                 Math.max(insets.right, sideMargin), Math.max(insets.bottom, bottomMargin));
+     }
+diff --git a/quickstep/src/com/android/quickstep/TouchInteractionService.java b/quickstep/src/com/android/quickstep/TouchInteractionService.java
+index 1cebd811f9..5d07c1d4cf 100644
+--- a/quickstep/src/com/android/quickstep/TouchInteractionService.java
++++ b/quickstep/src/com/android/quickstep/TouchInteractionService.java
+@@ -97,6 +97,7 @@ import com.android.launcher3.taskbar.bubbles.BubbleControllers;
+ import com.android.launcher3.testing.TestLogging;
+ import com.android.launcher3.testing.shared.TestProtocol;
+ import com.android.launcher3.util.DisplayController;
++import com.android.launcher3.util.DuoPanels;
+ import com.android.launcher3.util.LockedUserState;
+ import com.android.launcher3.util.MSDLPlayerWrapper;
+ import com.android.launcher3.util.NavigationMode;
+@@ -1116,6 +1117,9 @@ public class TouchInteractionService extends Service {
+         }
+         if (action == ACTION_DOWN || isHoverActionWithoutConsumer) {
+             taskAnimationManager.notifyNewGestureStart();
++            // Duo: remember the screen the gesture starts on, the overview opens there
++            DuoPanels.setOverviewOnRight(event.getRawX()
++                    >= DisplayController.INSTANCE.get(this).getInfo().currentSize.x / 2f);
+         }
+         if (taskAnimationManager.shouldIgnoreMotionEvents()) {
+             if (action == ACTION_DOWN || isHoverActionWithoutConsumer) {
+diff --git a/quickstep/src/com/android/quickstep/views/RecentsView.java b/quickstep/src/com/android/quickstep/views/RecentsView.java
+index 111c99b53a..cd8d4a334c 100644
+--- a/quickstep/src/com/android/quickstep/views/RecentsView.java
++++ b/quickstep/src/com/android/quickstep/views/RecentsView.java
+@@ -1688,6 +1688,10 @@ public abstract class RecentsView<
+ 
+     public void setOverviewStateEnabled(boolean enabled) {
+         mOverviewStateEnabled = enabled;
++        if (enabled) {
++            // Duo: the overview lays out on the screen the gesture started on, which can change between openings
++            updateSizeAndPadding();
++        }
+         updateTaskStackListenerState();
+         mOrientationState.setRotationWatcherEnabled(enabled);
+         if (!enabled) {
+@@ -3000,6 +3004,7 @@ public abstract class RecentsView<
+     public void onGestureAnimationStart(GroupedTaskInfo groupedTaskInfo) {
+         Log.d(TAG, "onGestureAnimationStart - groupedTaskInfo: " + groupedTaskInfo);
+         setActiveGestureGroupedTaskInfo(groupedTaskInfo);
++        updateSizeAndPadding();
+ 
+         // This needs to be called before the other states are set since it can create the task view
+         if (mOrientationState.setGestureActive(true)) {
+diff --git a/src/com/android/launcher3/util/DuoPanels.java b/src/com/android/launcher3/util/DuoPanels.java
+index f2679b66d6..5d31b035cd 100644
+--- a/src/com/android/launcher3/util/DuoPanels.java
++++ b/src/com/android/launcher3/util/DuoPanels.java
+@@ -41,6 +41,22 @@ public final class DuoPanels {
+         return new int[][] {layout[DuoPanelGeometry.PANEL_0], layout[DuoPanelGeometry.PANEL_1]};
+     }
+ 
++    /** True when the last touch that could open the overview (a gesture or a tap) started on the right screen. */
++    private static volatile boolean sOverviewOnRight;
++
++    public static void setOverviewOnRight(boolean right) {
++        sOverviewOnRight = right;
++    }
++
++    /**
++     * The panel rect {l, t, r, b} the overview is laid out in: the screen the gesture started on, or null when the
++     * display is not a spanned / gapless Duo landscape.
++     */
++    public static int[] overviewPanel(int widthPx, int heightPx) {
++        int[][] halves = halves(widthPx, heightPx);
++        return halves == null ? null : halves[sOverviewOnRight ? 1 : 0];
++    }
++
+     public static boolean isSpannedLandscape(int widthPx, int heightPx) {
+         return halves(widthPx, heightPx) != null;
+     }
+-- 
+2.56.1
+

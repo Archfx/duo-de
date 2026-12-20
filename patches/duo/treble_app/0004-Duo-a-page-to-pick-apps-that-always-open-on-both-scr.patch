@@ -1,0 +1,108 @@
+From ea001c8d3a32bf7cb2cd77dade1346a1a4eb35a9 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 20 Dec 2026 17:08:27 +0000
+Subject: [PATCH] Duo: a page to pick apps that always open on both screens
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../java/me/phh/treble/app/DuoSettings.kt     | 53 +++++++++++++++++++
+ app/src/main/res/xml/pref_duo.xml             |  5 ++
+ 2 files changed, 58 insertions(+)
+
+diff --git a/app/src/main/java/me/phh/treble/app/DuoSettings.kt b/app/src/main/java/me/phh/treble/app/DuoSettings.kt
+index 30d6b3a..3b4c345 100644
+--- a/app/src/main/java/me/phh/treble/app/DuoSettings.kt
++++ b/app/src/main/java/me/phh/treble/app/DuoSettings.kt
+@@ -1,12 +1,19 @@
+ package me.phh.treble.app
+ 
++import android.content.Intent
+ import android.os.Bundle
+ import android.os.SystemProperties
++import android.preference.PreferenceActivity
++import androidx.preference.Preference
++import androidx.preference.PreferenceFragment
++import androidx.preference.SwitchPreference
++import kotlin.concurrent.thread
+ 
+ 
+ object DuoSettings : Settings {
+     val disableHingeGap = "key_disable_hinge_gap"
+     val singleScreenApps = "key_duo_single_screen_apps"
++    val spannedApps = "key_duo_spanned_apps"
+     val lockSingleScreenPosture = "key_duo_posture_lock"
+     val peekModeEnabled = "key_duo_show_peek_overlay"
+     val peekModeHingeClockPosition = "key_duo_hinge_clock_peek_location"
+@@ -20,7 +27,53 @@ class DuoSettingsFragment : SettingsFragment() {
+     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+         super.onCreatePreferences(savedInstanceState, rootKey)
+         android.util.Log.d("PHH", "Loading duo fragment ${DuoSettings.enabled()}")
++        findPreference<Preference>(DuoSettings.spannedApps)?.setOnPreferenceClickListener {
++            (activity as PreferenceActivity).startPreferenceFragment(DuoSpannedAppsFragment(), true)
++            true
++        }
+     }
+ 
+ }
+ 
++/** A switch per app; the window manager opens the ones that are on over both screens. */
++class DuoSpannedAppsFragment : PreferenceFragment() {
++    // Read by DuoDisplayAreaPolicyProvider in frameworks/base
++    private val setting = "duo_spanned_apps"
++
++    private fun spannedApps() =
++        android.provider.Settings.Global.getString(activity.contentResolver, setting)
++            .orEmpty().split(",").filter { it.isNotEmpty() }.toSet()
++
++    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
++        val screen = preferenceManager.createPreferenceScreen(context)
++        preferenceScreen = screen
++        val activity = activity
++        thread {
++            val pm = activity.packageManager
++            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
++            val apps = pm.queryIntentActivities(launcher, 0)
++                .map { it.activityInfo.applicationInfo }
++                .distinctBy { it.packageName }
++                .map { Triple(it.packageName, it.loadLabel(pm).toString(), it.loadIcon(pm)) }
++                .sortedBy { it.second.lowercase() }
++            activity.runOnUiThread {
++                if (!isAdded) return@runOnUiThread
++                val on = spannedApps()
++                apps.forEach { (pkg, label, appIcon) ->
++                    screen.addPreference(SwitchPreference(screen.context).apply {
++                        isPersistent = false
++                        title = label
++                        icon = appIcon
++                        isChecked = pkg in on
++                        setOnPreferenceChangeListener { _, checked ->
++                            val now = if (checked as Boolean) spannedApps() + pkg else spannedApps() - pkg
++                            android.provider.Settings.Global.putString(
++                                activity.contentResolver, setting, now.joinToString(","))
++                        }
++                    })
++                }
++            }
++        }
++    }
++}
++
+diff --git a/app/src/main/res/xml/pref_duo.xml b/app/src/main/res/xml/pref_duo.xml
+index ba592c6..475c8cb 100644
+--- a/app/src/main/res/xml/pref_duo.xml
++++ b/app/src/main/res/xml/pref_duo.xml
+@@ -14,6 +14,11 @@
+             android:key="key_duo_single_screen_apps"
+             android:title="Open apps on one screen"
+             android:summary="An app opens on the screen it was launched from; drag its top handle to span both. Requires a reboot" />
++        <Preference
++            android:dependency="key_duo_single_screen_apps"
++            android:key="key_duo_spanned_apps"
++            android:title="Always open on both screens"
++            android:summary="Choose apps that always open across both screens" />
+     </PreferenceCategory>
+ 
+     <PreferenceCategory android:title="Posture">
+-- 
+2.56.1
+
