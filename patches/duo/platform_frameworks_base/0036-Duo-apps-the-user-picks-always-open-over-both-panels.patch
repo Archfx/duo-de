@@ -1,0 +1,105 @@
+From c32facb8062c055e62592f666458f0dec257c061 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 20 Dec 2026 17:08:14 +0000
+Subject: [PATCH] Duo: apps the user picks always open over both panels
+
+The packages are in the global setting duo_spanned_apps, which Treble Settings
+writes. A listed app spans whenever it is launched; moving it to one panel still
+works until the next launch.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../server/wm/ActivityTaskManagerService.java |  1 +
+ .../wm/DuoDisplayAreaPolicyProvider.java      | 33 ++++++++++++++++++-
+ 2 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+index 71681104aad3..b3c4b3d57f33 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+@@ -932,6 +932,7 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+                 ActivityTaskManager.supportsSplitScreenMultiWindow(mContext);
+         final boolean supportsMultiDisplay = mContext.getPackageManager()
+                 .hasSystemFeature(FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS);
++        DuoDisplayAreaPolicyProvider.watchSpannedApps(resolver, mH);
+         final boolean forceRtl = Settings.Global.getInt(resolver, DEVELOPMENT_FORCE_RTL, 0) != 0;
+         final boolean forceResizable = Settings.Global.getInt(
+                 resolver, DEVELOPMENT_FORCE_RESIZABLE_ACTIVITIES, 0) != 0;
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 4d8d2ee215dd..6d35334fa2a5 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -24,9 +24,14 @@ import static android.window.DisplayAreaOrganizer.FEATURE_VENDOR_FIRST;
+ 
+ import android.annotation.Nullable;
+ import android.app.ActivityOptions;
++import android.content.ContentResolver;
+ import android.content.res.Configuration;
++import android.database.ContentObserver;
+ import android.graphics.Rect;
+ import android.os.Build;
++import android.os.Handler;
++import android.provider.Settings;
++import android.util.ArraySet;
+ import android.util.Slog;
+ import android.view.SurfaceControl;
+ 
+@@ -37,6 +42,7 @@ import com.android.server.wm.DisplayAreaPolicyBuilder.HierarchyBuilder;
+ import java.util.ArrayList;
+ import java.util.function.Consumer;
+ import java.util.List;
++import java.util.Set;
+ 
+ /**
+  * Surface Duo display area policy: one panel = one {@link DisplayAreaGroup} with its own TaskDisplayArea, so an app
+@@ -63,6 +69,24 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         return sActive;
+     }
+ 
++    /** Comma separated packages that always open over both panels. Treble Settings writes it. */
++    private static final String SPANNED_APPS = "duo_spanned_apps";
++    private static volatile Set<String> sSpannedApps = new ArraySet<>();
++
++    /** Reads the list now and on every change, so a launch does not read settings under the global lock. */
++    static void watchSpannedApps(ContentResolver resolver, Handler handler) {
++        if (!sActive) return;
++        final ContentObserver observer = new ContentObserver(handler) {
++            @Override
++            public void onChange(boolean selfChange) {
++                final String apps = Settings.Global.getString(resolver, SPANNED_APPS);
++                sSpannedApps = new ArraySet<>(apps == null ? new String[0] : apps.split(","));
++            }
++        };
++        resolver.registerContentObserver(Settings.Global.getUriFor(SPANNED_APPS), false, observer);
++        observer.onChange(false);
++    }
++
+     @Override
+     public DisplayAreaPolicy instantiate(WindowManagerService wmService, DisplayContent content,
+             RootDisplayArea root, DisplayArea.Tokens imeContainer) {
+@@ -222,7 +246,8 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+      * opens its app on the left screen and one on the right on the right, whichever launcher is home (no launcher
+      * specific code). A launch without a tapped place (a notification) stays on the panel its task is on, and a new
+      * task goes to the focused panel, or to the first one from home. Null keeps the platform choice: the panel of the
+-     * app that started it, or the spanned area while a spanned app is in front.
++     * app that started it, or the spanned area while a spanned app is in front. An app on the user's list goes to the
++     * spanned area wherever it is launched from.
+      */
+     @Nullable
+     static TaskDisplayArea panelForLaunch(DisplayContent dc, @Nullable ActivityRecord source,
+@@ -232,6 +257,12 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         // to the launcher's task area and pulls the task out of its panel into the spanned area.
+         if (existingTask != null && !existingTask.isActivityTypeStandard()) return null;
+         if (!record.isActivityTypeStandardOrUndefined()) return null;
++        // Not for a screen opened inside the app's own task: that would undo moving the app to one panel.
++        final String app = existingTask != null ? existingTask.getBasePackageName() : record.packageName;
++        if (sSpannedApps.contains(app) && (source == null || existingTask == null || source.getTask() != existingTask)) {
++            unminimizeForRecents(existingTask);
++            return dc.getDefaultTaskDisplayArea();
++        }
+         if (source != null && !source.isActivityTypeHome()) return null;
+         final TaskDisplayArea first = dc.getItemFromTaskDisplayAreas(
+                 tda -> tda.mFeatureId == FEATURE_PANEL_0_TASKS ? tda : null);
+-- 
+2.56.1
+

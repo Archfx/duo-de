@@ -5,15 +5,15 @@ Brings back the stock 12L behaviour in tablet mode: an app can run on one screen
 
 ## Enabling
 
-On by default. To turn it off, from a computer:
+On by default. Turn it off or on in Settings > DUO-DE Treble Settings > DUO-DE
+features > "Open apps on one screen", then reboot (it is read once at boot). The
+switch sets `persist.sys.phh.duo.panels`.
 
-```sh
-adb shell setprop persist.debug.phh.duo.panels 0   # 1 to turn it back on
-adb reboot                                          # read once at boot
-```
-
-`persist.sys.phh.duo.panels` works too, but adb cannot set it on a user build.
 Check with `adb shell dumpsys window containers | grep -E 'Panel0|Panel1'`.
+
+To pick apps that always open over both screens, use "Always open on both screens"
+on the same page. It applies from the next launch of the app. The list is in
+`adb shell settings get global duo_spanned_apps`, as comma separated packages.
 
 ## Using it
 
