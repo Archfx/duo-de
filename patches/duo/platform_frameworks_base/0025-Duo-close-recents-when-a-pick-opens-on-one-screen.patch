@@ -1,0 +1,36 @@
+From 914d265df4e2d6083e697e46e2e72809cc23a148 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Thu, 3 Dec 2026 00:01:34 +0000
+Subject: [PATCH 25/26] Duo: close recents when a pick opens on one screen
+
+With a home app other than Launcher3, recents is its own activity in the
+spanned area; a task picked there that opens on a panel left recents on
+top. Bring home to the front of the spanned area too.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Idb697b8ff4abce3ec3472d04985f14627f3f0653
+---
+ .../java/com/android/server/wm/ActivityTaskSupervisor.java | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+index adfc85132baf..0f153b50d1dd 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+@@ -3018,6 +3018,13 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+                     // the home root task forward.
+                     // TODO (b/115289124): Multi-display supports for recents.
+                     task.getTaskDisplayArea().moveHomeRootTaskToFront("startActivityFromRecents");
++                    if (duoPanelTask != null && task.getTaskDisplayArea() != task.getDisplayContent()
++                            .getDefaultTaskDisplayArea()) {
++                        // Duo: recents (a separate activity when the home app is not Launcher3) sits in the spanned
++                        // area, not in the panel the task opens in; home goes over it there so it closes.
++                        task.getDisplayContent().getDefaultTaskDisplayArea()
++                                .moveHomeRootTaskToFront("startActivityFromRecents");
++                    }
+                 }
+ 
+                 // If the user must confirm credentials (e.g. when first launching a work
+-- 
+2.56.1
+

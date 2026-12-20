@@ -1,0 +1,30 @@
+From acd3b445f393a7575ae6eac7a43aedaaa2d0e258 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 20 Dec 2026 14:46:50 +0000
+Subject: [PATCH] Duo: userdebug images boot themselves, not the updater's copy
+
+An update installed by the treble updater lives on /data and is booted instead
+of the system partition, so a development image flashed with fastboot never ran.
+Release (user) images still follow the updater.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ init/selinux.cpp | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/init/selinux.cpp b/init/selinux.cpp
+index 951dc38f9..7f38d124a 100644
+--- a/init/selinux.cpp
++++ b/init/selinux.cpp
+@@ -678,6 +678,8 @@ void LoadSelinuxPolicyMicrodroid() {
+ static void setupPhhOta() {
+ 	setenv("PHH_STEP2", (char*)"1", 1);
+ 	if(getenv("PHH_OTA")) return;
++	// userdebug: boot the flashed image, not an updater copy on /data that would hide it
++	if(ALLOW_PERMISSIVE_SELINUX) return;
+ 	setenv("PHH_STEP3", (char*)"1", 1);
+ 
+ 	std::string phh_ota;
+-- 
+2.56.1
+

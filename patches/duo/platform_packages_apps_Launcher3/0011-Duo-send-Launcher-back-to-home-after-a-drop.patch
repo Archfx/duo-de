@@ -1,0 +1,42 @@
+From 5c8d66e792f6947b2534cd5d78551f7b580f26fe Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Sun, 22 Nov 2026 20:24:41 +0000
+Subject: [PATCH 11/17] Duo: send Launcher back to home after a drop
+
+The cancelled gesture leaves Launcher in its background state, whose
+overview shows a tile of the dragged app. With two panels home is visible
+on the other screen, so the tile looked like a second copy of the app (a
+second Phone, a Settings cog). Go to the normal state after the drop.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I013074876faba93b2ddbecfda22e213bf8aea636
+---
+ .../inputconsumers/OtherActivityInputConsumer.java   | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+index 5b6eff6a6f..6c558cd122 100644
+--- a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
++++ b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+@@ -619,7 +619,17 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+     private void runDuoPendingDrop() {
+         final Runnable drop = mDuoPendingDrop;
+         mDuoPendingDrop = null;
+-        if (drop != null) drop.run();
++        if (drop == null) return;
++        drop.run();
++        // The cancelled gesture leaves Launcher in its background state, whose overview shows a tile of the dragged app.
++        // On one screen that is hidden behind the app; with two panels home is on show on the other screen, so the tile
++        // looked like a second copy of the app. Send Launcher back to its normal home state (after its own reset).
++        final Object container = mGestureState.getContainerInterface().getCreatedContainer();
++        if (container instanceof com.android.launcher3.Launcher) {
++            final com.android.launcher3.Launcher launcher = (com.android.launcher3.Launcher) container;
++            launcher.getMainExecutor().execute(() -> launcher.getStateManager().goToState(
++                    com.android.launcher3.LauncherState.NORMAL, false /* animated */));
++        }
+     }
+ 
+     private void duoDragDown(MotionEvent ev) {
+-- 
+2.56.1
+

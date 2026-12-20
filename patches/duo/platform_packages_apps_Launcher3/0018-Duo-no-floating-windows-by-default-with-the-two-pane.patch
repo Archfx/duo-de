@@ -1,0 +1,31 @@
+From eef45bace1530d5cca697a240e85f1e06eaeda6f Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sat, 19 Dec 2026 19:27:13 +0000
+Subject: [PATCH] Duo: no floating windows by default with the two panel policy
+
+An app fills the screen it was opened on. Floating windows stay the default when
+the policy is off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/com/android/launcher3/util/ActivityOptionsWrapper.java | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/com/android/launcher3/util/ActivityOptionsWrapper.java b/src/com/android/launcher3/util/ActivityOptionsWrapper.java
+index 1a4fc5141d..8ffffe351e 100644
+--- a/src/com/android/launcher3/util/ActivityOptionsWrapper.java
++++ b/src/com/android/launcher3/util/ActivityOptionsWrapper.java
+@@ -78,7 +78,9 @@ public class ActivityOptionsWrapper {
+         if (this.context != null) {
+             SharedPreferences pref = this.context.getSharedPreferences(LauncherFiles.SHARED_PREFERENCES_KEY, Context.MODE_PRIVATE);
+ 
+-            Boolean freeformTablet = pref.getBoolean("allow_freeform_mode_tablet", true);
++            // With the two panel policy an app fills the screen it was opened on instead of floating there
++            Boolean freeformTablet = pref.getBoolean("allow_freeform_mode_tablet",
++                    !com.android.internal.policy.DuoPanelPolicy.isEnabled());
+             Boolean freeformPhone = pref.getBoolean("allow_freeform_mode_phone", false);
+ 
+             if (!isTabletMode) {
+-- 
+2.56.1
+
