@@ -1,0 +1,324 @@
+From bf00d55f6c08b60b644b5857458573d7208e9f0a Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Sun, 22 Nov 2026 21:10:51 +0000
+Subject: [PATCH 13/17] Duo: carry the app across the screens while it is
+ dragged
+
+The app window cannot be drawn outside its screen (its panel crops it), so
+once the finger moves sideways a snapshot of the app is shown in a
+display-wide window that follows the finger, like the stock Duo: full size
+at the start, a little smaller the further it is carried. The app window is
+hidden meanwhile and the drag no longer scrolls the recents list. On a drop
+the card grows into the screen(s) the app goes to and fades out over it;
+otherwise it is removed and the app shown again.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I1851278f8fdd2eb39779098eea176ffc3ef6c80d
+---
+ .../android/quickstep/AbsSwipeUpHandler.java  |   9 ++
+ .../OtherActivityInputConsumer.java           |  69 ++++++++-
+ .../quickstep/util/DuoCarryOverlay.java       | 145 ++++++++++++++++++
+ 3 files changed, 222 insertions(+), 1 deletion(-)
+ create mode 100644 quickstep/src/com/android/quickstep/util/DuoCarryOverlay.java
+
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index fd99671b2c..79e97a297d 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -2333,6 +2333,15 @@ public abstract class AbsSwipeUpHandler<
+         return mCanceled;
+     }
+ 
++    /** Duo: hides the app's window while a snapshot of it is carried in its place (or shows it again). */
++    public void setDuoHideApp(boolean hide) {
++        if (mRemoteTargetHandles == null) return;
++        for (RemoteTargetHandle handle : mRemoteTargetHandles) {
++            handle.getTransformParams().setTargetAlpha(hide ? 0f : 1f);
++        }
++        applyScrollAndTransform();
++    }
++
+     private Runnable mDuoAfterFinish;
+     private boolean mDuoImmediate;
+ 
+diff --git a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+index 6e6238564f..ab4e6aee43 100644
+--- a/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
++++ b/quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java
+@@ -119,7 +119,11 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+     private long mDuoRestSince;
+     private boolean mDuoSpanArmed;
+     private Runnable mDuoPendingDrop;
+-    private int mDuoDecision = DuoDragDrop.NONE;   // of the last drop: NONE when the app stays where it was
++    private int mDuoDecision = DuoDragDrop.NONE;
++    private final android.graphics.Rect mDuoTarget = new android.graphics.Rect();   // where the app goes on a drop
++    private boolean mDuoCarry;                                   // two panels: a sideways drag carries the app
++    private final PointF mDuoDownRaw = new PointF();
++    private com.android.quickstep.util.DuoCarryOverlay mDuoOverlay;   // of the last drop: NONE when the app stays where it was
+     private final PointF mLastPos = new PointF();
+     private int mActivePointerId = INVALID_POINTER_ID;
+ 
+@@ -247,6 +251,9 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+                 }
+                 default -> mRecentsViewDispatcher.dispatchEvent(ev);
+             }
++        } else if (duoCarrying() && ev.getActionMasked() == ACTION_MOVE) {
++            // Duo: the app is being carried (to span it or move it to the other screen); the drag does not scroll the
++            // recents list
+         } else {
+             mRecentsViewDispatcher.dispatchEvent(ev);
+         }
+@@ -311,6 +318,9 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+                 }
+                 mLastPos.set(ev.getX(pointerIndex), ev.getY(pointerIndex));
+                 duoDragMove(ev);
++                if (mDuoCarry && mPassedWindowMoveSlop && mInteractionHandler != null) {
++                    duoCarryMove(ev);
++                }
+                 float displacement = getDisplacement(ev);
+                 float displacementX = mLastPos.x - mDownPos.x;
+                 float displacementY = mLastPos.y - mDownPos.y;
+@@ -532,11 +542,17 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+                         runDuoPendingDrop();
+                     });
+                     if (duoDropMoves()) {
++                        if (duoCarrying()) {
++                            final com.android.quickstep.util.DuoCarryOverlay overlay = mDuoOverlay;
++                            overlay.dropTo(mDuoTarget, () -> overlay.fadeOutAndRemove(150));
++                        }
+                         mInteractionHandler.onDuoDropped();
+                     } else {
++                        duoCarryEnd();
+                         mInteractionHandler.onGestureCancelled();
+                     }
+                 } else {
++                    duoCarryEnd();
+                     mInteractionHandler.updateDisplacement(getDisplacement(ev) - mStartDisplacement);
+                     mInteractionHandler.onGestureEnded(velocityPxPerMs,
+                             new PointF(velocityXPxPerMs, velocityYPxPerMs),
+@@ -621,6 +637,48 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+         }
+     }
+ 
++    private boolean duoCarrying() {
++        return mDuoOverlay != null && mDuoOverlay.isShowing();
++    }
++
++    /** Duo: the finger moved; once it has moved sideways the app is carried (a snapshot of it follows the finger). */
++    private void duoCarryMove(MotionEvent ev) {
++        final float dx = ev.getRawX() - mDuoDownRaw.x;
++        final float dy = ev.getRawY() - mDuoDownRaw.y;
++        if (!duoCarrying()) {
++            final float density = mDuoContext.getResources().getDisplayMetrics().density;
++            if (Math.abs(dx) < 40 * density) return;   // a plain pull up stays the home / recents gesture
++            final com.android.quickstep.TopTaskTracker.CachedTaskInfo top = mGestureState.getRunningTask();
++            if (top == null || top.isHomeTask() || top.isRecentsTask() || top.getLegacyBaseTask() == null
++                    || top.getLegacyBaseTask().configuration == null) {
++                mDuoCarry = false;
++                return;
++            }
++            final com.android.systemui.shared.recents.model.ThumbnailData shot =
++                    ActivityManagerWrapper.getInstance().takeTaskThumbnail(top.getTaskId());
++            if (shot == null || shot.getThumbnail() == null) {
++                android.util.Log.d("DuoDrag", "carry: no snapshot");
++                mDuoCarry = false;
++                return;
++            }
++            if (mDuoOverlay == null) {
++                mDuoOverlay = new com.android.quickstep.util.DuoCarryOverlay(mDuoContext, mGestureState.getDisplayId());
++            }
++            mDuoOverlay.show(shot.getThumbnail(),
++                    top.getLegacyBaseTask().configuration.windowConfiguration.getBounds());
++            mInteractionHandler.setDuoHideApp(true);
++            android.util.Log.d("DuoDrag", "carry: start");
++        }
++        mDuoOverlay.move(dx, dy);
++    }
++
++    /** Duo: the carry ended without a drop: the app's own window is shown again. */
++    private void duoCarryEnd() {
++        if (!duoCarrying()) return;
++        mDuoOverlay.remove();
++        if (mInteractionHandler != null) mInteractionHandler.setDuoHideApp(false);
++    }
++
+     private boolean duoDropMoves() {
+         return mDuoDecision != DuoDragDrop.NONE;
+     }
+@@ -642,6 +700,8 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+     }
+ 
+     private void duoDragDown(MotionEvent ev) {
++        mDuoCarry = duoHalves() != null;
++        mDuoDownRaw.set(ev.getRawX(), ev.getRawY());
+         mDuoRestPos.set(ev.getRawX(), ev.getRawY());
+         mDuoRestSince = ev.getEventTime();
+         mDuoSpanArmed = false;
+@@ -727,6 +787,13 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
+         android.util.Log.d("DuoDrag", "x=" + x + " rest=" + rest + " spanned=" + spanned + " bounds=" + bounds
+                 + " decision=" + decision);
+         mDuoDecision = decision;
++        if (decision == DuoDragDrop.SPAN) {
++            mDuoTarget.set(Math.min(halves[0][0], halves[1][0]), 0, Math.max(halves[0][2], halves[1][2]),
++                    Math.max(halves[0][3], halves[1][3]));
++        } else if (decision != DuoDragDrop.NONE) {
++            final int[] r = halves[decision == DuoDragDrop.MOVE_TO_LEFT ? 0 : 1];
++            mDuoTarget.set(r[0], r[1], r[2], r[3]);
++        }
+         if (decision == DuoDragDrop.NONE) {
+             // Dropped where the app stays: it goes back to where it was, it does not open the recents list, when the
+             // finger was moved sideways (a plain pull up is the home / recents gesture).
+diff --git a/quickstep/src/com/android/quickstep/util/DuoCarryOverlay.java b/quickstep/src/com/android/quickstep/util/DuoCarryOverlay.java
+new file mode 100644
+index 0000000000..5017d4ed3d
+--- /dev/null
++++ b/quickstep/src/com/android/quickstep/util/DuoCarryOverlay.java
+@@ -0,0 +1,145 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.android.quickstep.util;
++
++import static android.view.WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL;
++
++import android.content.Context;
++import android.graphics.Bitmap;
++import android.graphics.Outline;
++import android.graphics.PixelFormat;
++import android.graphics.Rect;
++import android.hardware.display.DisplayManager;
++import android.view.Display;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewOutlineProvider;
++import android.view.WindowManager;
++import android.view.animation.DecelerateInterpolator;
++import android.widget.FrameLayout;
++import android.widget.ImageView;
++
++/**
++ * Duo: the card of an app carried by the drag-and-drop gesture (pull an app up from the bottom bar and drag it to the
++ * hinge or the other screen). The app's own window cannot be drawn outside its screen (its panel crops it), so a snapshot
++ * of it is shown in a window over the whole display that follows the finger, like the stock Duo: full size when the drag
++ * starts, a little smaller the further it is carried. Not touchable; the touch service keeps the gesture.
++ */
++public final class DuoCarryOverlay {
++    private static final float MIN_SCALE = 0.55f;
++
++    private final Context mContext;
++    private final WindowManager mWindowManager;
++    private final Rect mStart = new Rect();
++    private FrameLayout mRoot;
++    private ImageView mCard;
++
++    public DuoCarryOverlay(Context base, int displayId) {
++        final Display display = base.getSystemService(DisplayManager.class).getDisplay(displayId);
++        mContext = base.createWindowContext(display, TYPE_NAVIGATION_BAR_PANEL, null);
++        mWindowManager = mContext.getSystemService(WindowManager.class);
++    }
++
++    public boolean isShowing() {
++        return mRoot != null;
++    }
++
++    /** Shows {@code snapshot} where the app is ({@code bounds}, display coordinates). */
++    public void show(Bitmap snapshot, Rect bounds) {
++        if (mRoot != null || snapshot == null || bounds.isEmpty()) return;
++        mStart.set(bounds);
++        mRoot = new FrameLayout(mContext);
++        mCard = new ImageView(mContext);
++        mCard.setImageBitmap(snapshot);
++        mCard.setScaleType(ImageView.ScaleType.FIT_XY);
++        final float density = mContext.getResources().getDisplayMetrics().density;
++        final float radius = 16 * density;
++        mCard.setOutlineProvider(new ViewOutlineProvider() {
++            @Override
++            public void getOutline(View view, Outline outline) {
++                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
++            }
++        });
++        mCard.setClipToOutline(true);
++        mCard.setElevation(12 * density);
++        mCard.setPivotX(0);
++        mCard.setPivotY(0);
++        mRoot.addView(mCard, new FrameLayout.LayoutParams(bounds.width(), bounds.height()));
++        place(0, 0, 1f);
++        final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
++                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
++                TYPE_NAVIGATION_BAR_PANEL,
++                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
++                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
++                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
++                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
++                PixelFormat.TRANSLUCENT);
++        lp.gravity = Gravity.TOP | Gravity.LEFT;
++        lp.setFitInsetsTypes(0);
++        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
++        lp.setTitle("DuoCarry");
++        mWindowManager.addView(mRoot, lp);
++    }
++
++    /** The finger moved {@code dx, dy} px from where the drag started: the card follows it. */
++    public void move(float dx, float dy) {
++        if (mCard == null) return;
++        // full size at the start, smaller the further it is carried (about 0.6 a screen width away)
++        final float scale = Math.max(MIN_SCALE, 1f - Math.abs(dx) / (mStart.width() * 2.5f));
++        place(dx, dy, scale);
++    }
++
++    private void place(float dx, float dy, float scale) {
++        mCard.animate().cancel();
++        mCard.setScaleX(scale);
++        mCard.setScaleY(scale);
++        // scaled about its centre, the centre follows the finger
++        mCard.setTranslationX(mStart.centerX() + dx - scale * mStart.width() / 2f);
++        mCard.setTranslationY(mStart.centerY() + dy - scale * mStart.height() / 2f);
++    }
++
++    /** The app was dropped: the card grows into {@code target} (display coordinates), then {@code then} runs. */
++    public void dropTo(Rect target, Runnable then) {
++        if (mCard == null) {
++            if (then != null) then.run();
++            return;
++        }
++        // keep the snapshot's shape (a one-screen app dropped to span would look stretched): fit it into the target,
++        // centred, and the real window (laid out for the new size) takes over as the card fades
++        final float scale = Math.min(target.width() / (float) mStart.width(),
++                target.height() / (float) mStart.height());
++        mCard.animate()
++                .translationX(target.centerX() - scale * mStart.width() / 2f)
++                .translationY(target.centerY() - scale * mStart.height() / 2f)
++                .scaleX(scale).scaleY(scale)
++                .setDuration(220).setInterpolator(new DecelerateInterpolator(1.5f))
++                .withEndAction(then).start();
++    }
++
++    /** Fades the card out and removes the window (the app is in place under it). */
++    public void fadeOutAndRemove(long delayMs) {
++        if (mCard == null) return;
++        final ImageView card = mCard;
++        card.animate().alpha(0f).setStartDelay(delayMs).setDuration(120).withEndAction(this::remove).start();
++    }
++
++    public void remove() {
++        if (mRoot == null) return;
++        mWindowManager.removeViewImmediate(mRoot);
++        mRoot = null;
++        mCard = null;
++    }
++}
+-- 
+2.56.1
+

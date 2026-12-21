@@ -1,0 +1,43 @@
+From 9843e7e1ced6e9136298b04230649a267be21af2 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Sun, 22 Nov 2026 19:56:24 +0000
+Subject: [PATCH 15/26] Duo: show the panel a task is moved to
+
+A panel whose tasks all left it (an app spanned, or moved to the other
+screen) is hidden by the shell at the end of that transition, and a plain
+reparent does not show it again: the moved task was drawn but never on
+screen. Collect both task areas into the transition so the shell sees
+their visibility change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ib8676aa85a863d961ef136a784134e46c2de67c0
+---
+ .../server/wm/DuoDisplayAreaPolicyProvider.java      | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 59d36e2d499d..e2e08898038d 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -166,6 +166,18 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+                 tda -> tda.mFeatureId == featureId ? tda : null);
+         if (target == null || root.getDisplayArea() == target) return false;
+         Slog.i(TAG, "Moving " + root + " to " + target.getRootDisplayArea().getName());
++        // A panel whose tasks all left it (an app spanned, or moved to the other screen) is hidden by the shell at the
++        // end of that transition, and a plain reparent does not show it again: the moved task would be drawn but never
++        // on screen. Collect both task areas so the transition reports their visibility change and the shell shows the
++        // area the task goes to (and hides the one it leaves if that becomes empty).
++        final TransitionController tc = root.mTransitionController;
++        if (tc.isCollecting()) {
++            tc.collect(target);
++            final TaskDisplayArea source = root.getDisplayArea();
++            if (source != null) tc.collect(source);
++        } else {
++            target.getSyncTransaction().show(target.getSurfaceControl());
++        }
+         root.reparent(target, true /* onTop */);
+         if (root.isForceHidden()) {
+             // minimized by a Home action on its panel: a task the user asks for explicitly must appear, and the flag is
+-- 
+2.56.1
+

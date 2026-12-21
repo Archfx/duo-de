@@ -1,0 +1,39 @@
+From 8ba80db183027da975000313731ab200a875f312 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sat, 5 Dec 2026 22:39:52 +0000
+Subject: [PATCH] Duo: the recents gesture works with another home app
+
+With a home app other than Launcher3 the recents gesture launches Launcher3's
+separate RecentsActivity transiently instead of home, so the panel apps it
+covers were never added to the gesture and the transition had nothing to
+animate. Treat a transient recents launch like the transient home launch.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ic7426d2530b34ec1dc5a48c7510e14ce5041e94b
+---
+ .../core/java/com/android/server/wm/TaskDisplayArea.java | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/TaskDisplayArea.java b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+index d0c9a7b3ba0f..67119757bc2d 100644
+--- a/services/core/java/com/android/server/wm/TaskDisplayArea.java
++++ b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+@@ -379,6 +379,15 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
+                 DuoDisplayAreaPolicyProvider.minimizeFocusedPanel(mDisplayContent);
+             }
+         }
++        if (mDuoPanelsActive && moveToTop && child.isActivityTypeRecents()) {
++            // Duo two panel policy: with a home app other than Launcher3 the recents gesture launches the separate recents
++            // activity transiently instead of home; the focused panel's apps are what it covers, as for home above
++            final ActivityRecord recentsTop = child.getTopMostActivity();
++            if (DuoDisplayAreaPolicyProvider.sTransientStart
++                    || (recentsTop != null && mTransitionController.isTransientCollect(recentsTop))) {
++                DuoDisplayAreaPolicyProvider.transientHideFocusedPanel(mDisplayContent);
++            }
++        }
+         if (moveToTop && mTransitionController.mFinishingTransition != null
+                 && (mDuoPanelsActive || getRootDisplayArea() instanceof DuoDisplayAreaPolicyProvider.PanelGroup)) {
+             // Duo two panel policy: the shell brings an app back to front when the recents gesture returns to it
+-- 
+2.56.1
+
