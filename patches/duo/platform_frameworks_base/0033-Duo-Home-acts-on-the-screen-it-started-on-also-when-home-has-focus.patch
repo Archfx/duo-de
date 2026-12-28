@@ -1,0 +1,102 @@
+From 8373504d6b7752280499d985e74afebdfdd0d8b2 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Mon, 21 Dec 2026 15:48:32 +0000
+Subject: [PATCH] Duo: Home acts on the screen it started on, also when home
+ has focus
+
+With home focused after an earlier Home (review finding RmSnwBrdr/duo-de#23 fix), the focused panel was home and a
+second Home did nothing. The home gesture now minimizes the panel recents opened on (nothing when that screen
+already shows home); other Home actions use the focused panel, or the top panel that still shows an app.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I99c82176be1841e18f8f1413dfaf0840b04e3533
+---
+ .../wm/DuoDisplayAreaPolicyProvider.java      | 38 +++++++++++++++++--
+ .../server/wm/WindowOrganizerController.java  |  3 ++
+ 2 files changed, 37 insertions(+), 4 deletions(-)
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index bb91174966ac..ffd07f1a1422 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -123,6 +123,8 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+      * global lock.
+      */
+     static boolean sHomeAction;
++    /** The Home action is the home gesture (the shell finishing a recents gesture to home). */
++    static boolean sHomeGesture;
+ 
+     /**
+      * True while home has the focus although its task area is below the panels. Focus (the top resumed activity, the
+@@ -183,14 +185,42 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         transition.addDuoTransientHide(focused.getDisplayArea());
+     }
+ 
++    /**
++     * The panel a Home action minimizes. Home is per screen: the home gesture acts on the screen it started on, which
++     * is where recents opened (with home already showing there nothing is minimized). Otherwise the focused panel; and
++     * when home itself has focus (after an earlier Home), the top panel that still shows an app.
++     */
++    @Nullable
++    private static TaskDisplayArea panelForHome(DisplayContent display) {
++        if (sHomeGesture) {
++            final TaskDisplayArea recentsArea = display.getItemFromTaskDisplayAreas(tda -> isPanel(tda)
++                    && tda.getRootTask(t -> t.isActivityTypeRecents()) != null ? tda : null);
++            if (recentsArea != null) {
++                return hasVisibleApp(recentsArea) ? recentsArea : null;
++            }
++        }
++        final Task focused = display.getFocusedRootTask();
++        if (focused != null && focused.getRootDisplayArea() instanceof PanelGroup) {
++            return focused.getDisplayArea();
++        }
++        return display.getItemFromTaskDisplayAreas(tda -> isPanel(tda) && hasVisibleApp(tda) ? tda : null);
++    }
++
++    private static boolean isPanel(TaskDisplayArea tda) {
++        return tda.mFeatureId == FEATURE_PANEL_0_TASKS || tda.mFeatureId == FEATURE_PANEL_1_TASKS;
++    }
++
++    private static boolean hasVisibleApp(TaskDisplayArea tda) {
++        return tda.getRootTask(t -> t.isActivityTypeStandard() && t.isVisibleRequested()) != null;
++    }
++
+     static void minimizeFocusedPanel(DisplayContent display) {
+         if (display == null || sFocusChange || sTransientStart) return;
+-        final Task focused = display.getFocusedRootTask();
+-        if (focused == null || !(focused.getRootDisplayArea() instanceof PanelGroup)) return;
+-        final TaskDisplayArea panelTasks = focused.getDisplayArea();
++        final TaskDisplayArea panelTasks = panelForHome(display);
++        if (panelTasks == null) return;
+         final List<Task> tasks = new ArrayList<>();
+         panelTasks.forAllRootTasks((Consumer<Task>) tasks::add);   // collect first: hiding moves tasks to the back
+-        Slog.i(TAG, "Home: minimizing " + focused.getRootDisplayArea().getName() + " (" + tasks.size() + " tasks)");
++        Slog.i(TAG, "Home: minimizing " + panelTasks.getRootDisplayArea().getName() + " (" + tasks.size() + " tasks)");
+         // With shell transitions a visibility change only reaches the surfaces if the container is part of the
+         // transition being collected (the Home start); collect each task before hiding it.
+         final TransitionController transitions = display.mTransitionController;
+diff --git a/services/core/java/com/android/server/wm/WindowOrganizerController.java b/services/core/java/com/android/server/wm/WindowOrganizerController.java
+index c8d1cd87004e..d6b9e88c2687 100644
+--- a/services/core/java/com/android/server/wm/WindowOrganizerController.java
++++ b/services/core/java/com/android/server/wm/WindowOrganizerController.java
+@@ -1366,14 +1366,17 @@ class WindowOrganizerController extends IWindowOrganizerController.Stub
+                 if (wc.asTask() != null) {
+                     // Duo two panel policy: the shell moving home to top is the home gesture
+                     final boolean oldHomeAction = DuoDisplayAreaPolicyProvider.sHomeAction;
++                    final boolean oldHomeGesture = DuoDisplayAreaPolicyProvider.sHomeGesture;
+                     if (type == HIERARCHY_OP_TYPE_REORDER && hop.getToTop()
+                             && wc.asTask().isActivityTypeHome()) {
+                         DuoDisplayAreaPolicyProvider.sHomeAction = true;
++                        DuoDisplayAreaPolicyProvider.sHomeGesture = true;
+                     }
+                     try {
+                         effects |= sanitizeAndApplyHierarchyOpForTask(wc.asTask(), hop);
+                     } finally {
+                         DuoDisplayAreaPolicyProvider.sHomeAction = oldHomeAction;
++                        DuoDisplayAreaPolicyProvider.sHomeGesture = oldHomeGesture;
+                     }
+                 } else if (wc.asDisplayArea() != null) {
+                     effects |= sanitizeAndApplyHierarchyOpForDisplayArea(wc.asDisplayArea(), hop);
+-- 
+2.43.0
+

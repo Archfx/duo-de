@@ -1,0 +1,101 @@
+From 28e6925ee7e58bef4c2b613fbb3e92519791024a Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Mon, 21 Dec 2026 15:29:00 +0000
+Subject: [PATCH] Duo: only a Home action minimizes the focused panel
+
+Review finding RmSnwBrdr/duo-de#7. The hook in TaskDisplayArea.positionChildTaskAt minimized the focused panel on every move of home to top, so
+boot, a user switch, the last activity of a task finishing or keyguard changes also stopped and hid the app the user was using. It now only does
+so while sHomeAction is set: ATMS startHomeOnDisplay with fromHomeKey (hardware key, navigation bar button) and the shell moving the home task to
+top in a hierarchy op (the home gesture). Home still never raises its task area over the panels; the transient (recents gesture) start is
+unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I746ee3e8bc28fddd01a9f1d2b3b6c0f6076c87fd
+---
+ .../server/wm/ActivityTaskManagerService.java        | 11 +++++++++--
+ .../server/wm/DuoDisplayAreaPolicyProvider.java      |  9 +++++++++
+ .../java/com/android/server/wm/TaskDisplayArea.java  |  2 +-
+ .../android/server/wm/WindowOrganizerController.java | 12 +++++++++++-
+ 4 files changed, 30 insertions(+), 4 deletions(-)
+
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+index 71681104aad3..cb43910b6292 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+@@ -7122,8 +7122,15 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+         public boolean startHomeOnDisplay(int userId, String reason, int displayId,
+                 boolean allowInstrumenting, boolean fromHomeKey) {
+             synchronized (mGlobalLock) {
+-                return mRootWindowContainer.startHomeOnDisplay(userId, reason, displayId,
+-                        allowInstrumenting, fromHomeKey);
++                // Duo two panel policy: only the Home key or button minimizes the focused panel
++                final boolean oldHomeAction = DuoDisplayAreaPolicyProvider.sHomeAction;
++                DuoDisplayAreaPolicyProvider.sHomeAction = oldHomeAction || fromHomeKey;
++                try {
++                    return mRootWindowContainer.startHomeOnDisplay(userId, reason, displayId,
++                            allowInstrumenting, fromHomeKey);
++                } finally {
++                    DuoDisplayAreaPolicyProvider.sHomeAction = oldHomeAction;
++                }
+             }
+         }
+ 
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 0bf872e1cc66..874de2bb7703 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -115,6 +115,15 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+      */
+     static boolean sTransientStart;
+ 
++    /**
++     * True while an explicit Home action is being applied: the Home key or button (ATMS startHomeOnDisplay with
++     * fromHomeKey) or the shell moving home to top for the home gesture (a hierarchy op). Only then does bringing home
++     * to top minimize the focused panel; the system also brings home to top at boot, on a user switch, when the last
++     * activity of a task finishes or when the keyguard changes, and those must leave the panels alone. Set under the
++     * global lock.
++     */
++    static boolean sHomeAction;
++
+     /**
+      * Moves the activity's task to top because it got focus (a touch on its window). If that task is home it must not
+      * minimize the focused panel: tapping the home window on an empty panel is not pressing Home. Runs under the
+diff --git a/services/core/java/com/android/server/wm/TaskDisplayArea.java b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+index 0ff34d47e324..4d8925232cd8 100644
+--- a/services/core/java/com/android/server/wm/TaskDisplayArea.java
++++ b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+@@ -375,7 +375,7 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
+             if (DuoDisplayAreaPolicyProvider.sTransientStart
+                     || (homeTop != null && mTransitionController.isTransientCollect(homeTop))) {
+                 DuoDisplayAreaPolicyProvider.transientHideFocusedPanel(mDisplayContent);
+-            } else {
++            } else if (DuoDisplayAreaPolicyProvider.sHomeAction) {
+                 DuoDisplayAreaPolicyProvider.minimizeFocusedPanel(mDisplayContent);
+             }
+         }
+diff --git a/services/core/java/com/android/server/wm/WindowOrganizerController.java b/services/core/java/com/android/server/wm/WindowOrganizerController.java
+index c898091d0941..c8d1cd87004e 100644
+--- a/services/core/java/com/android/server/wm/WindowOrganizerController.java
++++ b/services/core/java/com/android/server/wm/WindowOrganizerController.java
+@@ -1364,7 +1364,17 @@ class WindowOrganizerController extends IWindowOrganizerController.Stub
+                     }
+                 }
+                 if (wc.asTask() != null) {
+-                    effects |= sanitizeAndApplyHierarchyOpForTask(wc.asTask(), hop);
++                    // Duo two panel policy: the shell moving home to top is the home gesture
++                    final boolean oldHomeAction = DuoDisplayAreaPolicyProvider.sHomeAction;
++                    if (type == HIERARCHY_OP_TYPE_REORDER && hop.getToTop()
++                            && wc.asTask().isActivityTypeHome()) {
++                        DuoDisplayAreaPolicyProvider.sHomeAction = true;
++                    }
++                    try {
++                        effects |= sanitizeAndApplyHierarchyOpForTask(wc.asTask(), hop);
++                    } finally {
++                        DuoDisplayAreaPolicyProvider.sHomeAction = oldHomeAction;
++                    }
+                 } else if (wc.asDisplayArea() != null) {
+                     effects |= sanitizeAndApplyHierarchyOpForDisplayArea(wc.asDisplayArea(), hop);
+                 } else {
+-- 
+2.43.0
+
