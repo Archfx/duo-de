@@ -1,0 +1,129 @@
+From b3cc1377d10ee41754eb2a6d76faadf934691104 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Fri, 4 Dec 2026 19:58:38 +0000
+Subject: [PATCH] Duo: open the fallback overview on the screen the gesture
+ started on
+
+The fallback RecentsActivity asks to be launched in the task area of the gesture screen, and builds its device profile from its own one-screen window instead of the whole display.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I5f26590f70762720a9e0511882afc9b9dcb885bd
+---
+ .../android/quickstep/RecentsActivity.java    | 11 ++++++
+ .../quickstep/TaskAnimationManager.java       | 11 ++++++
+ src/com/android/launcher3/util/DuoPanels.java | 34 +++++++++++++++++++
+ 3 files changed, 56 insertions(+)
+
+diff --git a/quickstep/src/com/android/quickstep/RecentsActivity.java b/quickstep/src/com/android/quickstep/RecentsActivity.java
+index 6cf7962e88..5115b4ecd6 100644
+--- a/quickstep/src/com/android/quickstep/RecentsActivity.java
++++ b/quickstep/src/com/android/quickstep/RecentsActivity.java
+@@ -55,6 +55,8 @@ import androidx.annotation.Nullable;
+ import com.android.app.animation.Interpolators;
+ import com.android.launcher3.AbstractFloatingView;
+ import com.android.launcher3.DeviceProfile;
++import com.android.launcher3.util.DisplayController;
++import com.android.launcher3.util.DuoPanels;
+ import com.android.launcher3.InvariantDeviceProfile;
+ import com.android.launcher3.LauncherAnimationRunner;
+ import com.android.launcher3.LauncherAnimationRunner.AnimationResult;
+@@ -215,6 +217,15 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
+     protected DeviceProfile createDeviceProfile() {
+         DeviceProfile dp = InvariantDeviceProfile.INSTANCE.get(this).getDeviceProfile(this);
+ 
++        // Duo: launched on one screen of the spanned display, this window is one panel wide. The best matching profile is
++        // one of the whole display, so the overview (and its Duo screen offsets) would be laid out for the wrong size.
++        final android.graphics.Point displaySize = DisplayController.INSTANCE.get(this).getInfo().currentSize;
++        final android.graphics.Rect panelWindow = DuoPanels.panelWindowBounds(this, displaySize.x, displaySize.y);
++        if (panelWindow != null) {
++            return dp.toBuilder().setWindowBounds(new com.android.launcher3.util.WindowBounds(
++                    panelWindow, dp.getInsets(), dp.getDeviceProperties().getRotationHint())).build();
++        }
++
+         // In case we are reusing IDP, create a copy so that we don't conflict with Launcher
+         // activity.
+         return dp.copy();
+diff --git a/quickstep/src/com/android/quickstep/TaskAnimationManager.java b/quickstep/src/com/android/quickstep/TaskAnimationManager.java
+index 1bdd9bb1df..9f04191656 100644
+--- a/quickstep/src/com/android/quickstep/TaskAnimationManager.java
++++ b/quickstep/src/com/android/quickstep/TaskAnimationManager.java
+@@ -49,6 +49,7 @@ import com.android.launcher3.dagger.ApplicationContext;
+ import com.android.launcher3.taskbar.TaskbarInteractor;
+ import com.android.launcher3.util.DaggerSingletonObject;
+ import com.android.launcher3.util.DisplayController;
++import com.android.launcher3.util.DuoPanels;
+ import com.android.quickstep.dagger.QuickstepBaseAppComponent;
+ import com.android.quickstep.util.ActiveGestureLog;
+ import com.android.quickstep.util.ActiveGestureProtoLogProxy;
+@@ -427,6 +428,16 @@ public class TaskAnimationManager implements RecentsAnimationCallbacks.RecentsAn
+         options.setTransientLaunch();
+         options.setSourceInfo(ActivityOptions.SourceInfo.TYPE_RECENTS_ANIMATION, eventTime);
+         options.setLaunchDisplayId(mDisplayId);
++        if (containerInterface instanceof FallbackActivityInterface && mDisplayId == DEFAULT_DISPLAY) {
++            // Duo: the fallback overview (a RecentsActivity task, Launcher3 is not home) opens on the screen the gesture
++            // started on only, the other screen keeps its app or home. The system moves the recents task there.
++            final DisplayController.Info duoInfo = mDisplayController.getInfoForDisplay(mDisplayId);
++            final int duoPanelFeature = duoInfo == null ? -1
++                    : DuoPanels.overviewPanelFeature(duoInfo.currentSize.x, duoInfo.currentSize.y);
++            if (duoPanelFeature != -1) {
++                options.setLaunchTaskDisplayAreaFeatureId(duoPanelFeature);
++            }
++        }
+ 
+         // Notify taskbar that we should skip reacting to launcher visibility change to
+         // avoid a jumping taskbar.
+diff --git a/src/com/android/launcher3/util/DuoPanels.java b/src/com/android/launcher3/util/DuoPanels.java
+index 4843e87191..98b193954b 100644
+--- a/src/com/android/launcher3/util/DuoPanels.java
++++ b/src/com/android/launcher3/util/DuoPanels.java
+@@ -16,6 +16,8 @@
+ 
+ package com.android.launcher3.util;
+ 
++import android.content.Context;
++import android.graphics.Rect;
+ import android.os.Build;
+ 
+ import com.android.internal.policy.DuoPanelGeometry;
+@@ -57,6 +59,38 @@ public final class DuoPanels {
+         return halves == null ? null : halves[sOverviewOnRight ? 1 : 0];
+     }
+ 
++    /**
++     * Task area feature ids of the left and right panel (DuoDisplayAreaPolicyProvider.FEATURE_PANEL_0_TASKS and
++     * FEATURE_PANEL_1_TASKS: FEATURE_VENDOR_FIRST (10001) + 2 and + 4). Launch options naming one open the activity on
++     * that screen only.
++     */
++    private static final int FEATURE_PANEL_0_TASKS = 10003;
++    private static final int FEATURE_PANEL_1_TASKS = 10005;
++
++    /**
++     * The task area feature of the screen the overview is on (see {@link #overviewPanel}), or -1 when the display is
++     * not a spanned / gapless Duo landscape.
++     */
++    public static int overviewPanelFeature(int widthPx, int heightPx) {
++        if (halves(widthPx, heightPx) == null) return -1;
++        return sOverviewOnRight ? FEATURE_PANEL_1_TASKS : FEATURE_PANEL_0_TASKS;
++    }
++
++    /**
++     * The bounds of the window of this context if it is one screen of the spanned display (the fallback overview is
++     * launched on one panel), else null.
++     */
++    public static Rect panelWindowBounds(Context context, int displayWidthPx, int displayHeightPx) {
++        int[][] halves = halves(displayWidthPx, displayHeightPx);
++        if (halves == null) return null;
++        android.content.res.Resources res = context.getResources();
++        Rect bounds = new Rect(0, 0,
++                Math.round(res.getConfiguration().screenWidthDp * res.getDisplayMetrics().density),
++                Math.round(res.getConfiguration().screenHeightDp * res.getDisplayMetrics().density));
++        int panelWidth = halves[0][2] - halves[0][0];
++        return Math.abs(bounds.width() - panelWidth) <= 2 && bounds.height() <= displayHeightPx ? bounds : null;
++    }
++
+     public static boolean isSpannedLandscape(int widthPx, int heightPx) {
+         return halves(widthPx, heightPx) != null;
+     }
+-- 
+2.43.0
+

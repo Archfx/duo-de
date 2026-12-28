@@ -1,0 +1,44 @@
+From fe58f6cc58f4b0da94d1d667cb1be8b59b3c8cef Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Mon, 7 Dec 2026 23:28:06 +0000
+Subject: [PATCH] Duo: keep recents spanned when a gesture starts on a spanned
+ app
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I554e647e5a36e30cf467ac548aa7580618015ebb
+---
+ .../wm/DuoDisplayAreaPolicyProvider.java       | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 844a0a340ca0..32ef1084c04d 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -201,8 +201,22 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         if (root == null || !root.isActivityTypeRecents()) return;
+         final int requested = options != null && options.getTransientLaunch()
+                 ? options.getLaunchTaskDisplayAreaFeatureId() : FEATURE_DEFAULT_TASK_CONTAINER;
+-        moveRootTaskToArea(root, requested == FEATURE_PANEL_0_TASKS || requested == FEATURE_PANEL_1_TASKS
+-                ? requested : FEATURE_DEFAULT_TASK_CONTAINER);
++        int featureId = requested == FEATURE_PANEL_0_TASKS || requested == FEATURE_PANEL_1_TASKS
++                ? requested : FEATURE_DEFAULT_TASK_CONTAINER;
++        // A gesture on a spanned app (or a span or move drag that starts from one) must cover that app: the
++        // transient launch only hides the tasks of the area recents is in, and an app it does not hide is not part of
++        // the recents animation, so Launcher cancels the gesture. Recents stays spanned then.
++        if (featureId != FEATURE_DEFAULT_TASK_CONTAINER && spannedAppShowing(root.mDisplayContent)) {
++            featureId = FEATURE_DEFAULT_TASK_CONTAINER;
++        }
++        moveRootTaskToArea(root, featureId);
++    }
++
++    private static boolean spannedAppShowing(DisplayContent display) {
++        final TaskDisplayArea spanned = display.getItemFromTaskDisplayAreas(
++                tda -> tda.mFeatureId == FEATURE_DEFAULT_TASK_CONTAINER ? tda : null);
++        return spanned != null && spanned.getRootTask(
++                t -> t.isActivityTypeStandard() && t.isVisibleRequested()) != null;
+     }
+ 
+     /**
+-- 
+2.43.0
+

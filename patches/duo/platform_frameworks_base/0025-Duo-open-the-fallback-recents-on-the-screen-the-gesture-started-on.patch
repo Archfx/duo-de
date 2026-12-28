@@ -1,0 +1,128 @@
+From 3a0b742d7aa1e6f0cd3dfc3e36b18a4e38731636 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Fri, 4 Dec 2026 19:58:38 +0000
+Subject: [PATCH] Duo: open the fallback recents on the screen the gesture
+ started on
+
+A transient launch of the recents activity that names a panel task area moves the recents root task to that area (a launch without one moves it back to the spanned area), before the activity starter records what the transient launch covers. A pick that opens on the other panel first moves recents back to the spanned area so home can close it, and the recents preload finds the task in any area.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I7b0c00792147e6f08d870cd6534898a152caee29
+---
+ .../android/server/wm/ActivityStarter.java    |  2 ++
+ .../server/wm/ActivityTaskSupervisor.java     |  2 ++
+ .../wm/DuoDisplayAreaPolicyProvider.java      | 34 +++++++++++++++++++
+ .../android/server/wm/RecentsAnimation.java   | 12 ++++---
+ 4 files changed, 46 insertions(+), 4 deletions(-)
+
+diff --git a/services/core/java/com/android/server/wm/ActivityStarter.java b/services/core/java/com/android/server/wm/ActivityStarter.java
+index dbdec79e3448..53011d7be4b3 100644
+--- a/services/core/java/com/android/server/wm/ActivityStarter.java
++++ b/services/core/java/com/android/server/wm/ActivityStarter.java
+@@ -1979,6 +1979,8 @@ class ActivityStarter {
+         }
+ 
+         if (targetTask != null) {
++            // Duo two panel policy: recents opens on the screen the gesture started on
++            DuoDisplayAreaPolicyProvider.moveRecentsToLaunchArea(targetTask, mOptions);
+             if (targetTask.getTreeWeight() > MAX_TASK_WEIGHT_FOR_ADDING_ACTIVITY) {
+                 Slog.e(TAG, "Remove " + targetTask + " because it has contained too many"
+                         + " activities or windows (abort starting " + r
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+index 0f153b50d1dd..456113d77b55 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+@@ -3020,6 +3020,8 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+                     task.getTaskDisplayArea().moveHomeRootTaskToFront("startActivityFromRecents");
+                     if (duoPanelTask != null && task.getTaskDisplayArea() != task.getDisplayContent()
+                             .getDefaultTaskDisplayArea()) {
++                        // recents may sit on the panel the gesture started on: it goes back to the spanned area first
++                        DuoDisplayAreaPolicyProvider.moveRecentsToDefaultArea(task.getDisplayContent());
+                         // Duo: recents (a separate activity when the home app is not Launcher3) sits in the spanned
+                         // area, not in the panel the task opens in; home goes over it there so it closes.
+                         task.getDisplayContent().getDefaultTaskDisplayArea()
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index eb9bc8a17038..844a0a340ca0 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -185,6 +185,40 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+                 && featureId != FEATURE_DEFAULT_TASK_CONTAINER) {
+             return false;
+         }
++        return moveRootTaskToArea(root, featureId);
++    }
++
++    /**
++     * The fallback recents activity (Launcher3 is not home) of a transient launch that names a panel task area in its
++     * options opens on that panel only, the screen the gesture started on, and the other screen keeps its app or home.
++     * Launched without a panel (a spanned app, or a launch that is not a gesture) it is in the spanned default task
++     * area. The platform reuses the existing recents task wherever it is and would nest it in a root task of the other
++     * area, so it is moved here, before the activity starter notes what the transient launch covers.
++     */
++    static void moveRecentsToLaunchArea(@Nullable Task task, @Nullable ActivityOptions options) {
++        if (!sActive) return;
++        final Task root = task != null ? task.getRootTask() : null;
++        if (root == null || !root.isActivityTypeRecents()) return;
++        final int requested = options != null && options.getTransientLaunch()
++                ? options.getLaunchTaskDisplayAreaFeatureId() : FEATURE_DEFAULT_TASK_CONTAINER;
++        moveRootTaskToArea(root, requested == FEATURE_PANEL_0_TASKS || requested == FEATURE_PANEL_1_TASKS
++                ? requested : FEATURE_DEFAULT_TASK_CONTAINER);
++    }
++
++    /**
++     * Recents sits on a panel and a pick opens on the other one: recents goes back to the spanned area, where the
++     * caller closes it by moving home over it. Returns true when it moved.
++     */
++    static boolean moveRecentsToDefaultArea(DisplayContent display) {
++        if (!sActive || display == null) return false;
++        final Task recents = display.getItemFromTaskDisplayAreas(tda -> tda.mFeatureId == FEATURE_PANEL_0_TASKS
++                || tda.mFeatureId == FEATURE_PANEL_1_TASKS ? tda.getRootTask(
++                        android.app.WindowConfiguration.WINDOWING_MODE_UNDEFINED,
++                        android.app.WindowConfiguration.ACTIVITY_TYPE_RECENTS) : null);
++        return recents != null && moveRootTaskToArea(recents, FEATURE_DEFAULT_TASK_CONTAINER);
++    }
++
++    private static boolean moveRootTaskToArea(Task root, int featureId) {
+         final TaskDisplayArea target = root.mDisplayContent.getItemFromTaskDisplayAreas(
+                 tda -> tda.mFeatureId == featureId ? tda : null);
+         if (target == null || root.getDisplayArea() == target) return false;
+diff --git a/services/core/java/com/android/server/wm/RecentsAnimation.java b/services/core/java/com/android/server/wm/RecentsAnimation.java
+index 0c795eaa5fcd..8c01964b3017 100644
+--- a/services/core/java/com/android/server/wm/RecentsAnimation.java
++++ b/services/core/java/com/android/server/wm/RecentsAnimation.java
+@@ -73,6 +73,12 @@ class RecentsAnimation {
+                         : ACTIVITY_TYPE_HOME;
+     }
+ 
++    /** Duo: the recents task may sit on a panel task area, so look in all of them. */
++    private Task findTargetRootTask() {
++        return mDefaultTaskDisplayArea.mDisplayContent.getItemFromTaskDisplayAreas(tda ->
++                tda.getRootTask(WINDOWING_MODE_UNDEFINED, mTargetActivityType));
++    }
++
+     /**
+      * Starts the recents activity in background without animation if the record doesn't exist or
+      * the client isn't launched. If the recents activity is already alive, ensure its configuration
+@@ -81,8 +87,7 @@ class RecentsAnimation {
+     void preloadRecentsActivity() {
+         ProtoLog.d(WM_DEBUG_RECENTS_ANIMATIONS, "Preload recents with %s",
+                 mTargetIntent);
+-        Task targetRootTask = mDefaultTaskDisplayArea.getRootTask(WINDOWING_MODE_UNDEFINED,
+-                mTargetActivityType);
++        Task targetRootTask = findTargetRootTask();
+         ActivityRecord targetActivity = getTargetActivity(targetRootTask);
+         if (targetActivity != null) {
+             if (targetActivity.attachedToProcess()) {
+@@ -111,8 +116,7 @@ class RecentsAnimation {
+             // Create the activity record. Because the activity is invisible, this doesn't really
+             // start the client.
+             startRecentsActivityInBackground("preloadRecents");
+-            targetRootTask = mDefaultTaskDisplayArea.getRootTask(WINDOWING_MODE_UNDEFINED,
+-                    mTargetActivityType);
++            targetRootTask = findTargetRootTask();
+             targetActivity = getTargetActivity(targetRootTask);
+             if (targetActivity == null) {
+                 Slog.w(TAG, "Cannot start " + mTargetIntent);
+-- 
+2.43.0
+
