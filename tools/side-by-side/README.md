@@ -5,19 +5,21 @@ Brings back the stock 12L behaviour in tablet mode: an app can run on one screen
 
 ## Enabling
 
-Off by default. On a user build, from a computer:
+On by default. Turn it off or on in Settings > DUO-DE Treble Settings > DUO-DE
+features > "Open apps on one screen", then reboot (it is read once at boot). The
+switch sets `persist.sys.phh.duo.panels`.
 
-```sh
-adb shell setprop persist.debug.phh.duo.panels 1   # 0 to turn it off
-adb reboot                                          # read once at boot
-```
-
-`persist.sys.phh.duo.panels` works too, but adb cannot set it on a user build.
 Check with `adb shell dumpsys window containers | grep -E 'Panel0|Panel1'`.
+
+To pick apps that always open over both screens, use "Always open on both screens"
+on the same page. It applies from the next launch of the app. The list is in
+`adb shell settings get global duo_spanned_apps`, as comma separated packages.
 
 ## Using it
 
-- An app opens on the screen whose launcher icon was tapped.
+- An app opens on the screen whose launcher icon was tapped, and stays on that screen.
+- Drag the handle at the top of an app to the middle to span both screens, or to a
+  screen to move it there.
 - Pull an app up from the bottom bar, carry it sideways and rest: a haptic click
   arms the drop. Drop on the hinge to span both screens, on the other screen to
   move it there. Needs gesture navigation.
@@ -29,6 +31,8 @@ Check with `adb shell dumpsys window containers | grep -E 'Panel0|Panel1'`.
 
 - `platform_frameworks_base/0006-0008`: consumer fan out, `DuoPanelGeometry`, and
   the policy itself (`DuoDisplayAreaPolicyProvider`, one DisplayArea group per screen).
+- `platform_frameworks_base/0030`, `platform_packages_apps_Launcher3/0018`: on by
+  default, and the top handle.
 - `platform_frameworks_base/0014-0029`: moving and spanning running apps, launch
   on the tapped screen, keyboard placement, recents and Home per screen (also with
   another home app, such as Microsoft Launcher).

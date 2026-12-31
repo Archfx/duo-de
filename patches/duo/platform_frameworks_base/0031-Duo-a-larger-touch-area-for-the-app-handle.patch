@@ -1,0 +1,83 @@
+From 8a0985bcc52108e94faacda9dbd5fac5b66a868b Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 20 Dec 2026 15:18:58 +0000
+Subject: [PATCH] Duo: a larger touch area for the app handle
+
+The handle could only be touched within the status bar's height and 10 dp to
+either side. Make the area 160 dp wide and at least 40 dp tall; the handle is
+drawn at the same size.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../res/layout/desktop_mode_app_handle.xml     |  2 +-
+ libs/WindowManager/Shell/res/values/dimen.xml  | 18 +++++++++++-------
+ .../viewholder/AppHandleViewHolder.kt          |  5 ++++-
+ 3 files changed, 16 insertions(+), 9 deletions(-)
+
+diff --git a/libs/WindowManager/Shell/res/layout/desktop_mode_app_handle.xml b/libs/WindowManager/Shell/res/layout/desktop_mode_app_handle.xml
+index fc98a1c14f53..4547af3d4833 100644
+--- a/libs/WindowManager/Shell/res/layout/desktop_mode_app_handle.xml
++++ b/libs/WindowManager/Shell/res/layout/desktop_mode_app_handle.xml
+@@ -26,7 +26,7 @@
+         android:layout_width="@dimen/desktop_mode_fullscreen_decor_caption_width"
+         android:layout_height="@dimen/desktop_mode_fullscreen_decor_caption_height"
+         android:paddingVertical="16dp"
+-        android:paddingHorizontal="10dp"
++        android:paddingHorizontal="@dimen/desktop_mode_fullscreen_decor_caption_horizontal_padding_default"
+         android:screenReaderFocusable="true"
+         android:importantForAccessibility="yes"
+         android:contentDescription="@string/handle_text"
+diff --git a/libs/WindowManager/Shell/res/values/dimen.xml b/libs/WindowManager/Shell/res/values/dimen.xml
+index a8c9b342f628..76713662b7b8 100644
+--- a/libs/WindowManager/Shell/res/values/dimen.xml
++++ b/libs/WindowManager/Shell/res/values/dimen.xml
+@@ -456,19 +456,23 @@
+     <dimen name="desktop_mode_fullscreen_decor_caption_height">36dp</dimen>
+ 
+     <!-- Width of desktop mode caption for fullscreen tasks.
+-        80 dp for handle + 20 dp for room to grow on the sides when hovered. -->
+-    <dimen name="desktop_mode_fullscreen_decor_caption_width">100dp</dimen>
++        80 dp for handle + 80 dp so the handle is easy to touch (Duo). -->
++    <dimen name="desktop_mode_fullscreen_decor_caption_width">160dp</dimen>
++
++    <!-- Minimum height of the touch area of the app handle, which is otherwise only as tall as the status bar. Keep
++        it below the 36 dp of the handle view + the 8 dp touch slop, or taps at the bottom do not click (Duo). -->
++    <dimen name="app_handle_min_touch_height">40dp</dimen>
+ 
+     <!-- Horizontal padding for desktop mode caption in default unhovered untouched state. -->
+-    <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_default">10dp</dimen>
++    <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_default">40dp</dimen>
+ 
+     <!-- Horizontal padding for desktop mode caption when hovered.
+-        1/2 * (100 dp of total width - 80 dp for handle * 1.2 scaling factor). -->
+-    <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_hovered">2dp</dimen>
++        1/2 * (160 dp of total width - 80 dp for handle * 1.2 scaling factor). -->
++    <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_hovered">32dp</dimen>
+ 
+     <!-- Horizontal padding for desktop mode caption when touched.
+-        1/2 * (100 dp of total width - 80 dp for handle * 0.85 scaling factor). -->
+-    <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_touched">16dp</dimen>
++        1/2 * (160 dp of total width - 80 dp for handle * 0.85 scaling factor). -->
++    <dimen name="desktop_mode_fullscreen_decor_caption_horizontal_padding_touched">46dp</dimen>
+ 
+     <!-- Required empty space to be visible for partially offscreen tasks. -->
+     <dimen name="freeform_required_visible_empty_space_in_header">48dp</dimen>
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt
+index 589fff517923..25a435cddf2b 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt
+@@ -206,7 +206,10 @@ class AppHandleViewHolder(
+                 handlePosition.x,
+                 handlePosition.y,
+                 handleWidth,
+-                handleHeight,
++                maxOf(
++                    handleHeight,
++                    context.resources.getDimensionPixelSize(R.dimen.app_handle_min_touch_height),
++                ),
+                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                 ignoreCutouts =
+                     Flags.showAppHandleLargeScreens() ||
+-- 
+2.56.1
+

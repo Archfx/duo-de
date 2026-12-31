@@ -1,0 +1,40 @@
+From d79f4433506dfa0d3a12dd9250894a5cc33fd412 Mon Sep 17 00:00:00 2001
+From: ethan <ethangoh98@gmail.com>
+Date: Tue, 22 November 2026 11:17:02 +1100
+Subject: [PATCH] Adds eSIM support through OpenEUICC and hardware features
+
+diff --git a/base.mk b/base.mk
+index a55583e..80b130e 100644
+--- a/base.mk
++++ b/base.mk
+@@ -7,6 +7,7 @@ PRODUCT_COPY_FILES := \
+     frameworks/native/data/etc/android.hardware.bluetooth.xml:system/etc/permissions/android.hardware.bluetooth.xml \
+     frameworks/native/data/etc/android.hardware.bluetooth_le.xml:system/etc/permissions/android.hardware.bluetooth_le.xml \
+     frameworks/native/data/etc/android.hardware.usb.host.xml:system/etc/permissions/android.hardware.usb.host.xml \
++    frameworks/native/data/etc/android.hardware.telephony.euicc.xml:system/etc/permissions/android.hardware.telephony.euicc.xml \
+ 
+ # Bluetooth Audio (System-side HAL, sysbta)
+ PRODUCT_PACKAGES += \
+@@ -298,7 +299,8 @@ PRODUCT_PACKAGES += \
+ 	SurfaceDuoSettingsOverlay \
+ 	SurfaceDuoSettingsIconsOverlay \
+ 	SurfaceDuoAppHintingOverlay \
+-	libms_pen_charger
++	libms_pen_charger \
++    OpenEUICC
+ 
+ # Privapp-permissions whitelist for postureProcessor
+ PRODUCT_COPY_FILES += \
+diff --git a/overlay/frameworks/base/core/res/res/values/config.xml b/overlay/frameworks/base/core/res/res/values/config.xml
+index f7a34a2..c4ab92a 100644
+--- a/overlay/frameworks/base/core/res/res/values/config.xml
++++ b/overlay/frameworks/base/core/res/res/values/config.xml
+@@ -89,4 +89,8 @@
+     <!-- Colon separated list of package names that should be granted Notification Listener access, 
+ 		can be overrided by GMS Config! Add here for vanilla build users.  -->
+     <string name="config_defaultListenerAccessPackages" translatable="false">com.android.launcher3:com.thain.duo</string>
++
++	<integer-array name="non_removable_euicc_slots">
++		<item>1</item>
++	</integer-array>
+ </resources>

@@ -1,0 +1,450 @@
+From 3eba665a368d12e3e71ee89341f11f00df109f57 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Thu, 10 Dec 2026 12:13:07 +0000
+Subject: [PATCH] Duo: show the app handle without desktop mode
+
+On a Surface Duo, show the window-decoration app handle at the top of
+apps, as large-screen devices do with show_app_handle_large_screens, so
+an app can be dragged by its top bar. Desktop mode stays off and the
+bottom bar keeps recents.
+
+Kill switch (works over adb on user builds):
+  settings put global duo_app_handle 0
+
+Change-Id: Iae5724c28f6de6103ad0cc3b3af66637b28fb326
+---
+ .../shared/desktopmode/DesktopModeStatus.java |  4 +-
+ .../shared/desktopmode/DesktopStateImpl.kt    |  5 +-
+ .../shared/desktopmode/DuoAppHandle.java      | 62 +++++++++++++++
+ .../DesktopModeVisualIndicator.java           |  7 +-
+ .../desktopmode/DesktopTasksController.kt     | 29 ++++---
+ .../VisualIndicatorViewContainer.kt           | 19 ++++-
+ .../splitscreen/SplitScreenController.java    |  3 +-
+ .../DesktopModeWindowDecorViewModel.java      | 79 +++++++++++++++++++
+ .../shell/windowdecor/WindowDecoration.java   |  5 +-
+ .../windowdecor/caption/CaptionController.kt  |  8 +-
+ 10 files changed, 196 insertions(+), 25 deletions(-)
+ create mode 100644 libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DuoAppHandle.java
+
+diff --git a/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DesktopModeStatus.java b/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DesktopModeStatus.java
+index 084a5b4cac45..f0ca7451a724 100644
+--- a/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DesktopModeStatus.java
++++ b/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DesktopModeStatus.java
+@@ -196,8 +196,8 @@ public class DesktopModeStatus {
+      * necessarily enabling desktop mode
+      */
+     public static boolean overridesShowAppHandle(@NonNull Context context) {
+-        return (Flags.showAppHandleLargeScreens() || enableBubbleToFullscreen())
+-                && deviceHasLargeScreen(context);
++        return ((Flags.showAppHandleLargeScreens() || enableBubbleToFullscreen())
++                && deviceHasLargeScreen(context)) || DuoAppHandle.isEnabled(context);
+     }
+ 
+     /**
+diff --git a/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DesktopStateImpl.kt b/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DesktopStateImpl.kt
+index f6cb581c8099..0cce71a6ffb6 100644
+--- a/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DesktopStateImpl.kt
++++ b/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DesktopStateImpl.kt
+@@ -134,8 +134,9 @@ class DesktopStateImpl(context: Context) : DesktopState {
+             } ?: false
+ 
+     override val overridesShowAppHandle: Boolean =
+-        (Flags.showAppHandleLargeScreens() ||
+-            BubbleAnythingFlagHelper.enableBubbleToFullscreen()) && deviceHasLargeScreen
++        ((Flags.showAppHandleLargeScreens() ||
++            BubbleAnythingFlagHelper.enableBubbleToFullscreen()) && deviceHasLargeScreen) ||
++            DuoAppHandle.isEnabled(context)
+ 
+     private val hasFreeformFeature =
+         context.getPackageManager().hasSystemFeature(FEATURE_FREEFORM_WINDOW_MANAGEMENT)
+diff --git a/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DuoAppHandle.java b/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DuoAppHandle.java
+new file mode 100644
+index 000000000000..427ec5f5f577
+--- /dev/null
++++ b/libs/WindowManager/Shell/shared/src/com/android/wm/shell/shared/desktopmode/DuoAppHandle.java
+@@ -0,0 +1,62 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.wm.shell.shared.desktopmode;
++
++import android.annotation.NonNull;
++import android.content.Context;
++import android.graphics.Rect;
++import android.os.Build;
++import android.provider.Settings;
++
++import com.android.internal.policy.DuoPanelGeometry;
++
++/**
++ * Surface Duo: show the app handle at the top of apps, so an app can be dragged to a screen
++ * or spanned, without enabling desktop mode. The bottom bar stays for recents.
++ */
++public final class DuoAppHandle {
++    /** Kill switch, writable over adb on user builds: settings put global duo_app_handle 0 */
++    public static final String SETTING = "duo_app_handle";
++
++    private DuoAppHandle() {
++    }
++
++    /** True on a Surface Duo unless the kill switch is off. */
++    public static boolean isEnabled(@NonNull Context context) {
++        return DuoPanelGeometry.forDevice(Build.DEVICE) != null
++                && Settings.Global.getInt(context.getContentResolver(), SETTING, 1) != 0;
++    }
++
++    /**
++     * Task-relative x of an app handle of {@code captionWidth}: centred on the task, except that
++     * a task spanning the hinge gets it centred on its left-screen part, so the handle and its
++     * menu don't sit across the hinge.
++     */
++    public static int captionX(@NonNull Rect taskBounds, @NonNull Rect displayBounds,
++            int captionWidth) {
++        final int centred = (taskBounds.width() - captionWidth) / 2;
++        // Stacked screens (hinge across) and full-width headers stay centred.
++        if (DuoPanelGeometry.forDevice(Build.DEVICE) == null
++                || displayBounds.width() < displayBounds.height()
++                || captionWidth * 2 > taskBounds.width()) {
++            return centred;
++        }
++        final int hinge = displayBounds.centerX();
++        if (taskBounds.left >= hinge || taskBounds.right <= hinge) return centred;
++        return Math.max(0, (hinge - taskBounds.left - captionWidth) / 2);
++    }
++}
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopModeVisualIndicator.java b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopModeVisualIndicator.java
+index 584b108fcda3..9e971802e049 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopModeVisualIndicator.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopModeVisualIndicator.java
+@@ -54,6 +54,7 @@ import com.android.wm.shell.common.ShellExecutor;
+ import com.android.wm.shell.common.SyncTransactionQueue;
+ import com.android.wm.shell.common.split.SplitScreenUtils;
+ import com.android.wm.shell.shared.annotations.ShellDesktopThread;
++import com.android.wm.shell.shared.desktopmode.DuoAppHandle;
+ import com.android.wm.shell.shared.annotations.ShellMainThread;
+ import com.android.wm.shell.shared.bubbles.BubbleAnythingFlagHelper;
+ import com.android.wm.shell.shared.bubbles.BubbleDropTargetBoundsProvider;
+@@ -170,9 +171,11 @@ public class DesktopModeVisualIndicator {
+             boolean isLeftRightSplit) {
+         SurfaceControl.Builder builder = new SurfaceControl.Builder();
+         if (!DragStartState.isDragToDesktopStartState(dragStartState)
+-                || !DesktopModeFlags.ENABLE_VISUAL_INDICATOR_IN_TRANSITION_BUGFIX.isTrue()) {
++                || !DesktopModeFlags.ENABLE_VISUAL_INDICATOR_IN_TRANSITION_BUGFIX.isTrue()
++                || DuoAppHandle.isEnabled(context)) {
+             // In the DragToDesktop transition we attach the indicator to the transition root once
+-            // that is available - for all other cases attach the indicator here.
++            // that is available - for all other cases attach the indicator here. Duo: the handle
++            // drag never starts that transition, so attach here; a later reparent still works.
+             taskDisplayAreaOrganizer.attachToDisplayArea(taskInfo.displayId, builder);
+         }
+         mVisualIndicatorViewContainer = new VisualIndicatorViewContainer(
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt
+index b6fd5fc459a5..d7f0c7e0a0b4 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt
+@@ -5870,6 +5870,17 @@ class DesktopTasksController(
+             .updateIndicatorType(displayId, PointF(inputX, taskTop))
+     }
+ 
++    /** Duo: show the drag outline for a drop zone chosen by the caller, not by the indicator. */
++    fun showDuoDragIndicator(
++        taskInfo: RunningTaskInfo,
++        taskSurface: SurfaceControl?,
++        dragStartState: DragStartState,
++        type: IndicatorType,
++    ) {
++        getOrCreateVisualIndicator(taskInfo, taskSurface, dragStartState)
++            .updateIndicatorWithType(type)
++    }
++
+     @VisibleForTesting
+     fun getOrCreateVisualIndicator(
+         taskInfo: RunningTaskInfo,
+@@ -6536,22 +6547,16 @@ class DesktopTasksController(
+ 
+         override fun registerDesktopFirstListener(listener: DesktopFirstListener) {
+             logV("registerDesktopFirstListener")
+-            if (desktopFirstListenerManager.isEmpty) {
+-                throw UnsupportedOperationException(
+-                    "DesktopFirstListenerManager is not available on this device"
+-                )
+-            }
+-            mainExecutor.execute { desktopFirstListenerManager.get().registerListener(listener) }
++            // Duo: the app handle can enable this interface without desktop mode, where there
++            // is no DesktopFirstListenerManager. Nothing is ever desktop-first then; ignore.
++            val manager = desktopFirstListenerManager.orElse(null) ?: return
++            mainExecutor.execute { manager.registerListener(listener) }
+         }
+ 
+         override fun unregisterDesktopFirstListener(listener: DesktopFirstListener) {
+             logV("unregisterDesktopFirstListener")
+-            if (desktopFirstListenerManager.isEmpty) {
+-                throw UnsupportedOperationException(
+-                    "DesktopFirstListenerManager is not available on this device"
+-                )
+-            }
+-            mainExecutor.execute { desktopFirstListenerManager.get().unregisterListener(listener) }
++            val manager = desktopFirstListenerManager.orElse(null) ?: return
++            mainExecutor.execute { manager.unregisterListener(listener) }
+         }
+ 
+         override fun isDisplayInDesktopMode(displayId: Int) =
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/VisualIndicatorViewContainer.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/VisualIndicatorViewContainer.kt
+index 0f5d32aa24b3..63f30280bb82 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/VisualIndicatorViewContainer.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/VisualIndicatorViewContainer.kt
+@@ -47,6 +47,7 @@ import com.android.wm.shell.shared.annotations.ShellDesktopThread
+ import com.android.wm.shell.shared.annotations.ShellMainThread
+ import com.android.wm.shell.shared.bubbles.BubbleAnythingFlagHelper
+ import com.android.wm.shell.shared.bubbles.BubbleDropTargetBoundsProvider
++import com.android.wm.shell.shared.desktopmode.DuoAppHandle
+ import com.android.wm.shell.windowdecor.WindowDecoration.SurfaceControlViewHostFactory
+ import com.android.wm.shell.windowdecor.tiling.SnapEventHandler
+ 
+@@ -137,7 +138,7 @@ constructor(
+                     "VisualIndicatorViewContainer",
+                 )
+             indicatorView?.let { indicatorViewHost?.setView(it, lp) }
+-            showIndicator(taskSurface, leash)
++            showIndicator(taskSurface, leash, DuoAppHandle.isEnabled(context))
+         }
+     }
+ 
+@@ -147,13 +148,23 @@ constructor(
+         t.reparent(leash, newParent)
+     }
+ 
+-    private fun showIndicator(taskSurface: SurfaceControl, leash: SurfaceControl) {
++    private fun showIndicator(
++        taskSurface: SurfaceControl,
++        leash: SurfaceControl,
++        aboveAllTasks: Boolean,
++    ) {
+         mainExecutor.execute {
+             indicatorLeash = leash
+             val t = SurfaceControl.Transaction()
+             t.show(indicatorLeash)
+-            // We want this indicator to be behind the dragged task, but in front of all others.
+-            t.setRelativeLayer(indicatorLeash, taskSurface, -1)
++            if (aboveAllTasks) {
++                // Duo: the handle drag doesn't shrink the task, so behind it the outline would be
++                // hidden. Draw it over every task in the display area instead.
++                t.setLayer(leash, Int.MAX_VALUE)
++            } else {
++                // We want this indicator to be behind the dragged task, but in front of all others.
++                t.setRelativeLayer(indicatorLeash, taskSurface, -1)
++            }
+             syncQueue.runInSync { transaction: SurfaceControl.Transaction ->
+                 transaction.merge(t)
+                 t.close()
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitScreenController.java b/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitScreenController.java
+index b53996c6e358..e0f1f01468a4 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitScreenController.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitScreenController.java
+@@ -1037,7 +1037,8 @@ public class SplitScreenController implements SplitDragPolicy.Starter,
+         mStageCoordinator.onDroppedToSplit(position, dragSessionId);
+     }
+ 
+-    void switchSplitPosition(String reason) {
++    /** Swaps the two split tasks. Public for the Duo app handle drag. */
++    public void switchSplitPosition(String reason) {
+         if (isSplitScreenVisible()) {
+             mStageCoordinator.switchSplitPosition(reason);
+         }
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
+index 52aa957a7ab0..bb094e9465a5 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
+@@ -31,6 +31,7 @@ import static com.android.internal.jank.Cuj.CUJ_DESKTOP_MODE_MOVE_FROM_SPLIT_SCR
+ import static com.android.wm.shell.desktopmode.DesktopModeEventLogger.Companion.InputMethod;
+ import static com.android.wm.shell.desktopmode.DesktopModeEventLogger.Companion.MinimizeReason;
+ import static com.android.wm.shell.desktopmode.DesktopModeEventLogger.Companion.ResizeTrigger;
++import static com.android.wm.shell.desktopmode.DesktopModeVisualIndicator.IndicatorType.NO_INDICATOR;
+ import static com.android.wm.shell.desktopmode.DesktopModeVisualIndicator.IndicatorType.TO_FULLSCREEN_INDICATOR;
+ import static com.android.wm.shell.desktopmode.DesktopModeVisualIndicator.IndicatorType.TO_SPLIT_LEFT_INDICATOR;
+ import static com.android.wm.shell.desktopmode.DesktopModeVisualIndicator.IndicatorType.TO_SPLIT_RIGHT_INDICATOR;
+@@ -136,6 +137,7 @@ import com.android.wm.shell.shared.bubbles.BubbleAnythingFlagHelper;
+ import com.android.wm.shell.shared.desktopmode.DesktopConfig;
+ import com.android.wm.shell.shared.desktopmode.DesktopModeTransitionSource;
+ import com.android.wm.shell.shared.desktopmode.DesktopState;
++import com.android.wm.shell.shared.desktopmode.DuoAppHandle;
+ import com.android.wm.shell.shared.split.SplitScreenConstants.SplitPosition;
+ import com.android.wm.shell.splitscreen.SplitScreenController;
+ import com.android.wm.shell.sysui.KeyguardChangeListener;
+@@ -220,6 +222,8 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+     private final ShellDesktopState mShellDesktopState;
+     private final DesktopConfig mDesktopConfig;
+     private boolean mTransitionDragActive;
++    // Duo: handle drag without desktop mode; resolved to a screen on release.
++    private boolean mDuoDrag;
+ 
+     private SparseArray<EventReceiver> mEventReceiversByDisplay = new SparseArray<>();
+ 
+@@ -1460,6 +1464,11 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+                 final boolean shouldStartTransitionDrag =
+                         relevantDecor.checkTouchEventInFocusedCaptionHandle(ev)
+                                 || DesktopModeFlags.ENABLE_HANDLE_INPUT_FIX.isTrue();
++                mDuoDrag = !mShellDesktopState.canEnterDesktopMode()
++                        && DuoAppHandle.isEnabled(mContext)
++                        && (windowingMode == WINDOWING_MODE_FULLSCREEN
++                                || windowingMode == WINDOWING_MODE_MULTI_WINDOW);
++                if (mDuoDrag) dragFromStatusBarAllowed = true;
+                 if (dragFromStatusBarAllowed && shouldStartTransitionDrag) {
+                     mTransitionDragActive = true;
+                 }
+@@ -1467,6 +1476,17 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+             }
+             case MotionEvent.ACTION_CANCEL:
+             case MotionEvent.ACTION_UP: {
++                if (mDuoDrag) {
++                    mDuoDrag = false;
++                    mDesktopTasksController.releaseVisualIndicator();
++                    if (mTransitionDragActive && ev.getActionMasked() == ACTION_UP) {
++                        mTransitionDragActive = false;
++                        endDuoDrag(ev, relevantDecor);
++                    }
++                    mTransitionDragActive = false;
++                    relevantDecor.checkTouchEvent(ev);
++                    break;
++                }
+                 if (mTransitionDragActive) {
+                     final DesktopModeVisualIndicator.DragStartState dragStartState =
+                             DesktopModeVisualIndicator.DragStartState
+@@ -1501,6 +1521,10 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+                 if (relevantDecor == null) {
+                     return;
+                 }
++                if (mTransitionDragActive && mDuoDrag) {
++                    updateDuoDragIndicator(ev, relevantDecor);
++                    break;
++                }
+                 if (mTransitionDragActive) {
+                     // Do not create an indicator at all if we're not past transition height.
+                     DisplayLayout layout = mDisplayController
+@@ -1554,6 +1578,61 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+         }
+     }
+ 
++    /**
++     * Duo: which screen a handle drag is over. Left or right screen means split with the task on
++     * that side; the middle, around the hinge, means span across both screens. Null until the
++     * drag is past the status bar, as a short tug on the handle is not a drop.
++     */
++    @Nullable
++    private DesktopModeVisualIndicator.IndicatorType duoDropZone(MotionEvent ev,
++            RunningTaskInfo taskInfo) {
++        final DisplayLayout layout = mDisplayController.getDisplayLayout(taskInfo.displayId);
++        if (layout == null) return null;
++        final int taskTop = taskInfo.configuration.windowConfiguration.getBounds().top;
++        if (ev.getRawY() < 2 * layout.stableInsets().top + taskTop) return null;
++        final boolean landscape = layout.width() >= layout.height();
++        final float pos = landscape ? ev.getRawX() : ev.getRawY();
++        final float size = landscape ? layout.width() : layout.height();
++        // ponytail: fixed 40/20/40 split of the display; tune if the span zone feels off.
++        if (pos < size * 0.4f) return TO_SPLIT_LEFT_INDICATOR;
++        if (pos > size * 0.6f) return TO_SPLIT_RIGHT_INDICATOR;
++        return TO_FULLSCREEN_INDICATOR;
++    }
++
++    /** Duo: outline the screen(s) the dragged task will land on. */
++    private void updateDuoDragIndicator(MotionEvent ev, WindowDecorationWrapper relevantDecor) {
++        final RunningTaskInfo taskInfo = relevantDecor.getTaskInfo();
++        final DesktopModeVisualIndicator.DragStartState dragStartState =
++                DesktopModeVisualIndicator.DragStartState.getDragStartState(taskInfo);
++        if (dragStartState == null) return;
++        final DesktopModeVisualIndicator.IndicatorType zone = duoDropZone(ev, taskInfo);
++        mDesktopTasksController.showDuoDragIndicator(taskInfo, relevantDecor.getTaskSurface(),
++                dragStartState, zone != null ? zone : NO_INDICATOR);
++    }
++
++    /** Duo: drop the dragged task on the screen(s) it was released over. */
++    private void endDuoDrag(MotionEvent ev, WindowDecorationWrapper relevantDecor) {
++        final RunningTaskInfo taskInfo = relevantDecor.getTaskInfo();
++        final DesktopModeVisualIndicator.IndicatorType zone = duoDropZone(ev, taskInfo);
++        if (zone == null) return;
++        final boolean inSplit = isTaskInSplitScreen(taskInfo.taskId);
++        if (zone == TO_FULLSCREEN_INDICATOR) {
++            if (inSplit) {
++                mSplitScreenController.moveTaskToFullscreen(taskInfo.taskId,
++                        SplitScreenController.EXIT_REASON_DESKTOP_MODE);
++            }
++            return;
++        }
++        final boolean toLeft = zone == TO_SPLIT_LEFT_INDICATOR;
++        if (!inSplit) {
++            mDesktopTasksController.requestSplit(taskInfo, /* leftOrTop= */ toLeft);
++        } else if ((mSplitScreenController.getSplitPosition(taskInfo.taskId)
++                == SPLIT_POSITION_TOP_OR_LEFT) != toLeft) {
++            // Already side by side: dropping on the other screen swaps the two apps.
++            mSplitScreenController.switchSplitPosition("duoAppHandleDrag");
++        }
++    }
++
+     private void endDragToDesktop(MotionEvent ev, WindowDecorationWrapper relevantDecor) {
+         DesktopModeVisualIndicator.IndicatorType resultType =
+                 mDesktopTasksController.onDragPositioningEndThroughStatusBar(
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/WindowDecoration.java b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/WindowDecoration.java
+index 6f5ae5b5bcaf..f8d5e1e51733 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/WindowDecoration.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/WindowDecoration.java
+@@ -57,6 +57,7 @@ import android.window.TaskConstants;
+ import android.window.WindowContainerTransaction;
+ 
+ import com.android.internal.annotations.VisibleForTesting;
++import com.android.wm.shell.shared.desktopmode.DuoAppHandle;
+ import com.android.wm.shell.ShellTaskOrganizer;
+ import com.android.wm.shell.common.BoxShadowHelper;
+ import com.android.wm.shell.common.DisplayController;
+@@ -308,7 +309,9 @@ public abstract class WindowDecoration<T extends View & TaskFocusStateConsumer>
+                 mDisplay) + params.mCaptionTopPadding;
+         outResult.mCaptionWidth = params.mCaptionWidthId != Resources.ID_NULL
+                 ? loadDimensionPixelSize(resources, params.mCaptionWidthId) : taskBounds.width();
+-        outResult.mCaptionX = (outResult.mWidth - outResult.mCaptionWidth) / 2;
++        outResult.mCaptionX = DuoAppHandle.captionX(taskBounds,
++                mTaskInfo.getConfiguration().windowConfiguration.getMaxBounds(),
++                outResult.mCaptionWidth);
+         outResult.mCaptionY = 0;
+         outResult.mCaptionTopPadding = params.mCaptionTopPadding;
+         final Rect localCaptionBounds = new Rect(
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/CaptionController.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/CaptionController.kt
+index 494fff25ce0d..3e5018500147 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/CaptionController.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/CaptionController.kt
+@@ -31,6 +31,7 @@ import android.view.WindowManager
+ import android.window.WindowContainerTransaction
+ import com.android.app.tracing.traceSection
+ import com.android.internal.protolog.ProtoLog
++import com.android.wm.shell.shared.desktopmode.DuoAppHandle
+ import com.android.wm.shell.protolog.ShellProtoLogGroup.WM_SHELL_WINDOW_DECORATION
+ import com.android.wm.shell.windowdecor.HandleMenuController
+ import com.android.wm.shell.windowdecor.ManageWindowsMenuController
+@@ -135,7 +136,12 @@ abstract class CaptionController<T>(
+             val captionTopPadding = getCaptionTopPadding()
+             val captionHeight = getCaptionHeight()
+             val captionWidth = getCaptionWidth()
+-            val captionX = (taskBounds.width() - captionWidth) / 2
++            val captionX =
++                DuoAppHandle.captionX(
++                    taskBounds,
++                    taskInfo.getConfiguration().windowConfiguration.maxBounds,
++                    captionWidth,
++                )
+             val captionY = 0
+             val elements = occludingElements
+             val localCaptionBounds =
+-- 
+2.56.1
+

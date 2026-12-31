@@ -1,7 +1,7 @@
-From ca64c318a708490e6e790aca317e36024bada295 Mon Sep 17 00:00:00 2001
+From 2d39072d7f1b915d05be6ebb4bb914a8e00e62c1 Mon Sep 17 00:00:00 2001
 From: Michael Kostersitz <mkostersitz@mac.com>
 Date: Fri, 30 Oct 2026 23:35:29 +0000
-Subject: [PATCH 08/17] Duo: a gesture acts on the screen it started on
+Subject: [PATCH 08/16] Duo: a gesture acts on the screen it started on
 
 The running task of a gesture is the topmost visible task on the touched screen, or home when that screen
 shows home, and an unfocused launcher on that screen uses the normal launcher input consumer, so swiping up on
@@ -144,5 +144,5 @@ index 5d07c1d4cf..7a1ff49e1f 100644
          }
          gestureState.setTrackpadGestureType(trackpadGestureType);
 -- 
-2.56.1
+2.43.0
 

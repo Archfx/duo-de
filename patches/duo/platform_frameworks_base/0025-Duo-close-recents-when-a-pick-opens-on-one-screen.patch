@@ -1,7 +1,7 @@
-From 914d265df4e2d6083e697e46e2e72809cc23a148 Mon Sep 17 00:00:00 2001
+From 2b3fd7f1068a3fd4dfc53752bc242c4ae62365ef Mon Sep 17 00:00:00 2001
 From: Michael Kostersitz <mkostersitz@mac.com>
 Date: Thu, 3 Dec 2026 00:01:34 +0000
-Subject: [PATCH 25/26] Duo: close recents when a pick opens on one screen
+Subject: [PATCH 24/24] Duo: close recents when a pick opens on one screen
 
 With a home app other than Launcher3, recents is its own activity in the
 spanned area; a task picked there that opens on a panel left recents on
@@ -32,5 +32,5 @@ index adfc85132baf..0f153b50d1dd 100644
  
                  // If the user must confirm credentials (e.g. when first launching a work
 -- 
-2.56.1
+2.43.0
 

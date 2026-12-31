@@ -1,7 +1,7 @@
-From 82dd4f34b922d217b337a5bfe3a94e8346c4cb37 Mon Sep 17 00:00:00 2001
+From c1715d5994cbb894de7bfcd859a4f8b4b1d0f64b Mon Sep 17 00:00:00 2001
 From: Michael Kostersitz <mkostersitz@mac.com>
 Date: Sun, 22 Nov 2026 20:48:30 +0000
-Subject: [PATCH 12/17] Duo: a dropped app goes to its screen at once
+Subject: [PATCH 12/16] Duo: a dropped app goes to its screen at once
 
 On a drop the gesture now ends without the app first growing back on the
 screen it came from, and the recents list the sideways drag scrolled is put
@@ -95,5 +95,5 @@ index 6c558cd122..6e6238564f 100644
              // Dropped where the app stays: it goes back to where it was, it does not open the recents list, when the
              // finger was moved sideways (a plain pull up is the home / recents gesture).
 -- 
-2.56.1
+2.43.0
 

@@ -1,0 +1,91 @@
+From 614da00e1e58c1a3c3f841620814b879146a0303 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 8 Dec 2026 17:17:20 +0000
+Subject: [PATCH] Duo: recents on a screen that shows home hides the spanned
+ home for the gesture
+
+Recents on one panel only covers what is on that panel. When that panel shows home (Microsoft Launcher home is one
+spanned task), the transient launch did not hide it, the recents animation had no closing app and Launcher
+cancelled the gesture. The spanned home is now a transient-hide task then; with home on both screens recents stays
+spanned.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Id84ecfb3e1bca93bca44981942c3d06e295b8524
+---
+ .../wm/DuoDisplayAreaPolicyProvider.java      | 35 +++++++++++++++++++
+ .../com/android/server/wm/Transition.java     | 10 ++++++
+ 2 files changed, 45 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 32ef1084c04d..0bf872e1cc66 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -209,9 +209,44 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         if (featureId != FEATURE_DEFAULT_TASK_CONTAINER && spannedAppShowing(root.mDisplayContent)) {
+             featureId = FEATURE_DEFAULT_TASK_CONTAINER;
+         }
++        // On a screen that shows home (no app of its own), the spanned home task is what recents covers and it is
++        // hidden for the gesture (homeToHideForPanelRecents). That is only right when an app covers the other screen;
++        // with home on both screens recents stays spanned.
++        if (featureId != FEATURE_DEFAULT_TASK_CONTAINER
++                && !panelHasApp(root.mDisplayContent, featureId, root)
++                && !panelHasApp(root.mDisplayContent, featureId == FEATURE_PANEL_0_TASKS
++                        ? FEATURE_PANEL_1_TASKS : FEATURE_PANEL_0_TASKS, root)) {
++            featureId = FEATURE_DEFAULT_TASK_CONTAINER;
++        }
+         moveRootTaskToArea(root, featureId);
+     }
+ 
++    private static boolean panelHasApp(DisplayContent display, int featureId, Task except) {
++        final TaskDisplayArea panel = display.getItemFromTaskDisplayAreas(
++                tda -> tda.mFeatureId == featureId ? tda : null);
++        return panel != null && panel.getRootTask(
++                t -> t != except && t.isActivityTypeStandard() && t.isVisibleRequested()) != null;
++    }
++
++    /**
++     * The transient launch of recents only hides the tasks of the area recents is in. Recents on a panel that shows
++     * home (no app of its own there) covers the spanned home task: it must be hidden with the gesture, or the recents
++     * animation has no closing app and Launcher cancels it. Returns that home root task, or null.
++     */
++    @Nullable
++    static Task homeToHideForPanelRecents(@Nullable Task recentsRoot) {
++        if (!sActive || recentsRoot == null || !recentsRoot.isActivityTypeRecents()) return null;
++        final TaskDisplayArea area = recentsRoot.getDisplayArea();
++        if (area == null || (area.mFeatureId != FEATURE_PANEL_0_TASKS && area.mFeatureId != FEATURE_PANEL_1_TASKS)) {
++            return null;
++        }
++        if (panelHasApp(recentsRoot.mDisplayContent, area.mFeatureId, recentsRoot)) return null;
++        final TaskDisplayArea spanned = recentsRoot.mDisplayContent.getItemFromTaskDisplayAreas(
++                tda -> tda.mFeatureId == FEATURE_DEFAULT_TASK_CONTAINER ? tda : null);
++        final Task home = spanned != null ? spanned.getRootHomeTask() : null;
++        return home != null && home.isVisibleRequested() ? home : null;
++    }
++
+     private static boolean spannedAppShowing(DisplayContent display) {
+         final TaskDisplayArea spanned = display.getItemFromTaskDisplayAreas(
+                 tda -> tda.mFeatureId == FEATURE_DEFAULT_TASK_CONTAINER ? tda : null);
+diff --git a/services/core/java/com/android/server/wm/Transition.java b/services/core/java/com/android/server/wm/Transition.java
+index ecec9d0fa618..2df87136e961 100644
+--- a/services/core/java/com/android/server/wm/Transition.java
++++ b/services/core/java/com/android/server/wm/Transition.java
+@@ -474,6 +474,16 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+                         // Or stop at the last visible task if no restore-below (new task)
+                         : (t.isRootTask() && t.fillsParent());
+             });
++            // Duo two panel policy: recents on a panel showing home covers the spanned home task (another area)
++            final Task duoHome = DuoDisplayAreaPolicyProvider.homeToHideForPanelRecents(transientLaunchRootTask);
++            if (duoHome != null && !mTransientHideTasks.contains(duoHome)) {
++                ProtoLog.v(WmProtoLogGroups.WM_DEBUG_WINDOW_TRANSITIONS,
++                        "  transient hide (Duo spanned home): taskId=%d", duoHome.mTaskId);
++                mTransientHideTasks.add(duoHome);
++                duoHome.forAllLeafTasks(t -> {
++                    if (t.isVisibleRequested()) collect(t);
++                }, true /* traverseTopToBottom */);
++            }
+             // Add FLAG_ABOVE_TRANSIENT_LAUNCH to the tree of transient-hide tasks,
+             // so ChangeInfo#hasChanged() can return true to report the transition info.
+             for (int i = mChanges.size() - 1; i >= 0; --i) {
+-- 
+2.43.0
+

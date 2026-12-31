@@ -1,7 +1,7 @@
-From ae9058a4927ad0c2b7074daa4590161f52a154a4 Mon Sep 17 00:00:00 2001
+From 176c9b680250d291554759c19071b729364e9989 Mon Sep 17 00:00:00 2001
 From: Michael Kostersitz <mkostersitz@mac.com>
 Date: Mon, 23 Nov 2026 14:43:07 +0000
-Subject: [PATCH 14/17] Duo: never leave the carried app card on screen
+Subject: [PATCH 14/16] Duo: never leave the carried app card on screen
 
 The card of a carried app was only removed on the paths that ended the drag
 normally. A gesture that was cancelled, or whose consumer was switched while
@@ -120,5 +120,5 @@ index 5017d4ed3d..c3abfe06de 100644
          mRoot = null;
          mCard = null;
 -- 
-2.56.1
+2.43.0
 

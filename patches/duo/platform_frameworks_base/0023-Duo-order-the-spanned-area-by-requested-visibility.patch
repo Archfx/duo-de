@@ -1,7 +1,7 @@
-From 06256e6e6bddd21a30a865c6563903024be5b0a0 Mon Sep 17 00:00:00 2001
+From 744f0db91defc4f9c208a2383ac3985faf866853 Mon Sep 17 00:00:00 2001
 From: Michael Kostersitz <mkostersitz@mac.com>
 Date: Wed, 2 Dec 2026 00:40:13 +0000
-Subject: [PATCH 23/26] Duo: order the spanned area by requested visibility
+Subject: [PATCH 22/22] Duo: order the spanned area by requested visibility
 
 After Home is pressed on a spanned app, the app stays visible until its
 close animation ends, so the home area stayed above the panels and the
@@ -29,5 +29,5 @@ index 1fc084601bb0..8b6c078198c2 100644
          });
          if (!needsTop[0]) {
 -- 
-2.56.1
+2.43.0
 

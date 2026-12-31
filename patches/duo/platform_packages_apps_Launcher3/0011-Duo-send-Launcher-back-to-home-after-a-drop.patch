@@ -1,7 +1,7 @@
-From 5c8d66e792f6947b2534cd5d78551f7b580f26fe Mon Sep 17 00:00:00 2001
+From ac461a21d1843dc83a36d715e8e1d320f1c95b01 Mon Sep 17 00:00:00 2001
 From: Michael Kostersitz <mkostersitz@mac.com>
 Date: Sun, 22 Nov 2026 20:24:41 +0000
-Subject: [PATCH 11/17] Duo: send Launcher back to home after a drop
+Subject: [PATCH 11/16] Duo: send Launcher back to home after a drop
 
 The cancelled gesture leaves Launcher in its background state, whose
 overview shows a tile of the dragged app. With two panels home is visible
@@ -38,5 +38,5 @@ index 5b6eff6a6f..6c558cd122 100644
  
      private void duoDragDown(MotionEvent ev) {
 -- 
-2.56.1
+2.43.0
 

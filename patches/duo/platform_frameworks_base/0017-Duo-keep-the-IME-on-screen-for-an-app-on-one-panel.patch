@@ -1,7 +1,7 @@
-From 58e0f1f08a0b27d7d66735145aa593e99240b1be Mon Sep 17 00:00:00 2001
+From 36fcc57091ea0412987a37fa620d1cdd66a6e545 Mon Sep 17 00:00:00 2001
 From: Michael Kostersitz <mkostersitz@mac.com>
 Date: Tue, 24 Nov 2026 15:38:17 +0000
-Subject: [PATCH 17/26] Duo: keep the IME on screen for an app on one panel
+Subject: [PATCH 16/22] Duo: keep the IME on screen for an app on one panel
 
 Since "Allow IME to attach to the app even with different bounds" the IME
 surface is parented to an app that fills its display area even when that area
@@ -34,5 +34,5 @@ index 27427724f0c3..a78879ef5ac9 100644
                  // letterboxed windows.
                  && mImeLayeringTarget.matchesDisplayAreaBounds();
 -- 
-2.56.1
+2.43.0
 

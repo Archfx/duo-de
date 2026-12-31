@@ -1,0 +1,71 @@
+From 0272f247dfed654fa59a3c369ecf85a7cc9ab28c Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 29 Dec 2026 01:18:42 +0000
+Subject: [PATCH] Duo: home is not drawn over the other screen after a gesture
+
+With Launcher3 as home, after a home swipe on one screen home stayed drawn over
+the app on the other screen and took its touches, so a home swipe there did
+nothing. The shell sets the layers of the task areas when a transition finishes
+from the order they had when it started, with home above the panels for the
+gesture, and assignLayer skips layers it believes are already set. Write the
+layers of the home area and the panels again when a transition finishes.
+
+Follows Keloran's patch 0029 in Archfx/duo-de PR 335.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Change-Id: I0ec63d7069ba7342f71da9089ec4847464b239cc
+---
+ .../wm/DuoDisplayAreaPolicyProvider.java      | 24 +++++++++++++++++++
+ .../com/android/server/wm/Transition.java     |  1 +
+ 2 files changed, 25 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 5faf2e8aae79..b77531b90905 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -479,6 +479,30 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         return target;
+     }
+ 
++    /**
++     * A transition finished. The shell has just set the layers of the task areas it animated in the order they had when
++     * it started; for a recents gesture with Launcher3 as home that is the home area above both panels. The panels are
++     * back on top in the hierarchy by now, but assignLayer skips a layer it believes is already set, so home stayed drawn
++     * over the app on the other screen and took its touches. Write the layers of the home area and the panels again.
++     * This only writes surface layers. The order in the hierarchy is left alone: changing it here cancels the carry
++     * gesture of a spanned app. While another transition plays the layers belong to the shell; its end comes here too.
++     */
++    static void reassertLayers(@Nullable DisplayContent display) {
++        if (!sActive || display == null || !display.isDefaultDisplay) return;
++        if (display.mTransitionController.isPlaying()) return;
++        final TaskDisplayArea home = display.getDefaultTaskDisplayArea();
++        final WindowContainer parent = home == null ? null : home.getParent();
++        if (parent == null) return;
++        final android.view.SurfaceControl.Transaction t = parent.getSyncTransaction();
++        for (int i = 0; i < parent.mChildren.size(); i++) {
++            final WindowContainer wc = (WindowContainer) parent.mChildren.get(i);
++            if ((wc == home || wc instanceof PanelGroup) && wc.getSurfaceControl() != null) {
++                t.setLayer(wc.getSurfaceControl(), i);
++            }
++        }
++        parent.scheduleAnimation();
++    }
++
+     /** The attached task with this id if it is in one of the panel task areas, else null. */
+     @Nullable
+     static Task attachedPanelTask(RootWindowContainer root, int taskId) {
+diff --git a/services/core/java/com/android/server/wm/Transition.java b/services/core/java/com/android/server/wm/Transition.java
+index 3a59f3d2191b..bac717010937 100644
+--- a/services/core/java/com/android/server/wm/Transition.java
++++ b/services/core/java/com/android/server/wm/Transition.java
+@@ -1727,6 +1727,7 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+                 asyncRotationController.onTransitionFinished();
+             }
+             dc.onTransitionFinished();
++            DuoDisplayAreaPolicyProvider.reassertLayers(dc);
+             if (hasParticipatedDisplay) {
+                 final ChangeInfo changeInfo = mChanges.get(dc);
+                 if (changeInfo != null
+-- 
+2.43.0
+
