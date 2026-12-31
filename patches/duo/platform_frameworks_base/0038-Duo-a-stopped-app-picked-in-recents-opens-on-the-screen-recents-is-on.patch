@@ -1,0 +1,75 @@
+From ab60fa48a028d187d319a37c8c74730fd0dc5a2c Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 29 Dec 2026 01:18:42 +0000
+Subject: [PATCH] Duo: a stopped app picked in recents opens on the screen
+ recents is on
+
+An app that is not running any more has no screen of its own to go back to and
+was restored in the spanned area, over both screens. Restore it in the panel the
+launcher names in the launch options. Running apps still come back on their own
+screen.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Change-Id: Iff1f6065d9ddd07c87017b3cbf225f851ae9cbcc
+---
+ .../server/wm/ActivityTaskSupervisor.java        |  9 ++++++++-
+ .../server/wm/DuoDisplayAreaPolicyProvider.java  | 16 ++++++++++++++++
+ 2 files changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+index 456113d77b55..e924d5f8ba8f 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+@@ -2995,6 +2995,13 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+                 // Duo: a task that already sits on one screen stays there; the recents launch options would move
+                 // it to the spanned area.
+                 final Task duoPanelTask = DuoDisplayAreaPolicyProvider.attachedPanelTask(mRootWindowContainer, taskId);
++                // An app that is no longer running is restored on the screen the launch options name.
++                final TaskDisplayArea duoRestoreArea = DuoDisplayAreaPolicyProvider.panelForRestoredTask(
++                        mRootWindowContainer, taskId, activityOptions);
++                if (duoRestoreArea != null) {
++                    activityOptions.setLaunchTaskDisplayArea(
++                            duoRestoreArea.mRemoteToken.toWindowContainerToken());
++                }
+                 task = mRootWindowContainer.anyTaskForId(taskId,
+                         MATCH_ATTACHED_TASK_OR_RECENT_TASKS_AND_RESTORE,
+                         duoPanelTask != null ? null : activityOptions, ON_TOP);
+@@ -3018,7 +3025,7 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+                     // the home root task forward.
+                     // TODO (b/115289124): Multi-display supports for recents.
+                     task.getTaskDisplayArea().moveHomeRootTaskToFront("startActivityFromRecents");
+-                    if (duoPanelTask != null && task.getTaskDisplayArea() != task.getDisplayContent()
++                    if ((duoPanelTask != null || duoRestoreArea != null) && task.getTaskDisplayArea() != task.getDisplayContent()
+                             .getDefaultTaskDisplayArea()) {
+                         // recents may sit on the panel the gesture started on: it goes back to the spanned area first
+                         DuoDisplayAreaPolicyProvider.moveRecentsToDefaultArea(task.getDisplayContent());
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index b77531b90905..9dff53c358e2 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -513,6 +513,22 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         return area.mFeatureId == FEATURE_PANEL_0_TASKS || area.mFeatureId == FEATURE_PANEL_1_TASKS ? t : null;
+     }
+ 
++    /**
++     * The panel task area for a task picked in recents that is not running any more (after a reboot or a force stop):
++     * it has no screen of its own to go back to and would be restored in the spanned area. The launcher names the
++     * screen recents is on in the launch options. Null when the task is attached or no panel is named.
++     */
++    @Nullable
++    static TaskDisplayArea panelForRestoredTask(RootWindowContainer root, int taskId,
++            @Nullable ActivityOptions options) {
++        if (!sActive || options == null) return null;
++        final int featureId = options.getLaunchTaskDisplayAreaFeatureId();
++        if (featureId != FEATURE_PANEL_0_TASKS && featureId != FEATURE_PANEL_1_TASKS) return null;
++        if (root.anyTaskForId(taskId, RootWindowContainer.MATCH_ATTACHED_TASK_ONLY) != null) return null;
++        return root.getDefaultDisplay().getItemFromTaskDisplayAreas(
++                tda -> tda.mFeatureId == featureId ? tda : null);
++    }
++
+     /** A task picked in recents comes back even if a Home action minimized it. */
+     static void unminimizeForRecents(@Nullable Task task) {
+         if (!sActive || task == null) return;
+-- 
+2.43.0
+

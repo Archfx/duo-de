@@ -1,0 +1,132 @@
+From 9c18d1f12242253bffc5b12f8ad4a8817ba2e24c Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Mon, 21 Dec 2026 15:30:11 +0000
+Subject: [PATCH] Duo: Home and a touch on the launcher focus home, not the app
+ on the other screen
+
+Review finding RmSnwBrdr/duo-de#23. Focus (top resumed activity, focused app, key window) follows the display area order, and home's task area
+stays below the two panels, so after Home on one screen the app on the other screen kept Back and the keys, and tapping the launcher never
+focused it. A Home action and a touch that focuses the home window now set sHomeFocus; while it is set and home's area is below a panel,
+DisplayContent#getFocusedRootTask returns the home root task and findFocusedWindow does not pick app windows above it. Starting any other
+activity, or bringing or focusing another task, clears it. A Home action also raises the display to top again (it had been skipped together with
+the task area), so an external display does not keep the focus after Home on the phone.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Iab982811497febfd9605b92e3a39b4ef87b184d1
+---
+ .../android/server/wm/ActivityStarter.java    |  2 ++
+ .../com/android/server/wm/DisplayContent.java |  9 ++++++
+ .../wm/DuoDisplayAreaPolicyProvider.java      | 30 +++++++++++++++++++
+ .../android/server/wm/TaskDisplayArea.java    |  7 +++++
+ 4 files changed, 48 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/ActivityStarter.java b/services/core/java/com/android/server/wm/ActivityStarter.java
+index 53011d7be4b3..2d83f8283452 100644
+--- a/services/core/java/com/android/server/wm/ActivityStarter.java
++++ b/services/core/java/com/android/server/wm/ActivityStarter.java
+@@ -1713,6 +1713,8 @@ class ActivityStarter {
+                 Trace.traceBegin(Trace.TRACE_TAG_WINDOW_MANAGER, "startActivityInner");
+                 // Duo two panel policy: a transient (recents) launch of home is not a Home action
+                 DuoDisplayAreaPolicyProvider.sTransientStart = options != null && options.getTransientLaunch();
++                // and starting anything but home takes the focus from a launcher that was focused under the panels
++                if (!r.isActivityTypeHome()) DuoDisplayAreaPolicyProvider.sHomeFocus = false;
+                 result = startActivityInner(r, sourceRecord, voiceSession, voiceInteractor,
+                         startFlags, options, inTask, inTaskFragment, balVerdict,
+                         intentGrants, realCallingUid);
+diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
+index a78879ef5ac9..a9e1868e71b9 100644
+--- a/services/core/java/com/android/server/wm/DisplayContent.java
++++ b/services/core/java/com/android/server/wm/DisplayContent.java
+@@ -895,6 +895,12 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+             return true;
+         }
+ 
++        // Duo two panel policy: with home focused (below the panels) the apps above it are not candidates
++        if (activity != null && !activity.isActivityTypeHome() && focusedApp.isActivityTypeHome()
++                && DuoDisplayAreaPolicyProvider.homeHasFocus(this)) {
++            return false;
++        }
++
+         // Descend through all of the app tokens and find the first that either matches
+         // win.mActivityRecord (return win) or mFocusedApp (return null).
+         if (activity != null && w.mAttrs.type != TYPE_APPLICATION_STARTING) {
+@@ -6234,6 +6240,9 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+ 
+     @Nullable
+     Task getFocusedRootTask() {
++        // Duo two panel policy: home may hold the focus although the panels are above it
++        final Task duoHome = DuoDisplayAreaPolicyProvider.focusedHomeRootTask(this);
++        if (duoHome != null) return duoHome;
+         return getItemFromTaskDisplayAreas(TaskDisplayArea::getFocusedRootTask);
+     }
+ 
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 874de2bb7703..bb91174966ac 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -124,6 +124,34 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+      */
+     static boolean sHomeAction;
+ 
++    /**
++     * True while home has the focus although its task area is below the panels. Focus (the top resumed activity, the
++     * focused app and the key window) follows the display area order, and home never goes above the panels, so after
++     * a Home action or a touch on the launcher the panel app on the other screen would keep it. Set by a Home action
++     * and by a touch focusing home, cleared by anything that brings another task to top or to focus.
++     */
++    static boolean sHomeFocus;
++
++    /** True when home is explicitly focused on this display and its task area is below the panels (see sHomeFocus). */
++    static boolean homeHasFocus(@Nullable DisplayContent display) {
++        return focusedHomeRootTask(display) != null;
++    }
++
++    /** The root home task if it holds the focus against the display area order, else null. */
++    @Nullable
++    static Task focusedHomeRootTask(@Nullable DisplayContent display) {
++        if (!sActive || !sHomeFocus || display == null || !display.isDefaultDisplay) return null;
++        final TaskDisplayArea home = display.getDefaultTaskDisplayArea();
++        final WindowContainer parent = home == null ? null : home.getParent();
++        final Task homeTask = home == null ? null : home.getRootHomeTask();
++        if (parent == null || homeTask == null || !homeTask.isFocusableAndVisible()) return null;
++        final int homeIndex = parent.mChildren.indexOf(home);
++        for (int i = parent.mChildren.size() - 1; i > homeIndex; i--) {
++            if (parent.mChildren.get(i) instanceof PanelGroup) return homeTask;   // a panel is above home
++        }
++        return null;
++    }
++
+     /**
+      * Moves the activity's task to top because it got focus (a touch on its window). If that task is home it must not
+      * minimize the focused panel: tapping the home window on an empty panel is not pressing Home. Runs under the
+@@ -132,6 +160,8 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+     static boolean moveToTopByFocus(ActivityRecord r, String reason) {
+         final boolean old = sFocusChange;
+         sFocusChange = true;
++        // A touch on the launcher focuses home, a touch on anything else takes the focus back
++        if (sActive && r.isFocusable()) sHomeFocus = r.isActivityTypeHome();
+         try {
+             return r.moveFocusableActivityToTop(reason);
+         } finally {
+diff --git a/services/core/java/com/android/server/wm/TaskDisplayArea.java b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+index 4d8925232cd8..509e38dc5ab2 100644
+--- a/services/core/java/com/android/server/wm/TaskDisplayArea.java
++++ b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+@@ -377,7 +377,14 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
+                 DuoDisplayAreaPolicyProvider.transientHideFocusedPanel(mDisplayContent);
+             } else if (DuoDisplayAreaPolicyProvider.sHomeAction) {
+                 DuoDisplayAreaPolicyProvider.minimizeFocusedPanel(mDisplayContent);
++                // Home stays below the panels, so give it the focus explicitly: after Home, Back and the keys go to
++                // the launcher, not to the app on the other screen. The display itself still comes to top.
++                DuoDisplayAreaPolicyProvider.sHomeFocus = true;
++                mRootWindowContainer.positionChildAt(POSITION_TOP, mDisplayContent, false /* includingParents */);
+             }
++        } else if (moveToTop && DuoDisplayAreaPolicyProvider.sHomeFocus) {
++            // A task other than home comes to top: the focus goes with it
++            DuoDisplayAreaPolicyProvider.sHomeFocus = false;
+         }
+         if (moveToTop && child.isForceHidden()
+                 && getRootDisplayArea() instanceof DuoDisplayAreaPolicyProvider.PanelGroup) {
+-- 
+2.43.0
+

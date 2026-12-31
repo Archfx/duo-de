@@ -1,0 +1,130 @@
+From 29cc426eb7d7e26b4772aefa32dd75bd6c4f4119 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Fri, 4 Dec 2026 16:30:15 +0000
+Subject: [PATCH] Duo: leave the app that stays on the other screen out of the
+ overview
+
+When the overview opens on one screen of a spanned Duo, the app visible on the
+other screen is dropped from the task list and never becomes the gesture running
+task (the screen showing home is the gesture task instead). The ids are noted
+when the gesture starts, while visibility is still reliable.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ifc3fbbaae6675b89a3f11c7281d2ba63503e57ac
+---
+ .../com/android/quickstep/TopTaskTracker.java | 20 ++++++++++++++++---
+ .../android/quickstep/views/RecentsView.java  | 13 +++++++++++-
+ src/com/android/launcher3/util/DuoPanels.java | 12 +++++++++++
+ 3 files changed, 41 insertions(+), 4 deletions(-)
+
+diff --git a/quickstep/src/com/android/quickstep/TopTaskTracker.java b/quickstep/src/com/android/quickstep/TopTaskTracker.java
+index d8d0cd0247..d08d683dd3 100644
+--- a/quickstep/src/com/android/quickstep/TopTaskTracker.java
++++ b/quickstep/src/com/android/quickstep/TopTaskTracker.java
+@@ -52,6 +52,7 @@ import androidx.annotation.VisibleForTesting;
+ import com.android.launcher3.dagger.ApplicationContext;
+ import com.android.launcher3.dagger.LauncherAppSingleton;
+ import com.android.launcher3.statehandlers.DesktopVisibilityController;
++import com.android.launcher3.util.DuoPanels;
+ import com.android.launcher3.util.DaggerSingletonObject;
+ import com.android.launcher3.util.DaggerSingletonTracker;
+ import com.android.launcher3.util.SplitConfigurationOptions;
+@@ -475,6 +476,8 @@ public class TopTaskTracker extends ISplitScreenListener.Stub implements TaskSta
+          * @param panel the {left, top, right, bottom} rect of the screen the gesture started on
+          */
+         public CachedTaskInfo restrictedToPanel(int[] panel) {
++            final java.util.Set<Integer> otherScreen = new java.util.HashSet<>();
++            DuoPanels.setOtherScreenTaskIds(otherScreen);
+             if (mAllCachedTasks == null || mAllCachedTasks.isEmpty() || mContext == null) {
+                 return this;
+             }
+@@ -499,14 +502,24 @@ public class TopTaskTracker extends ISplitScreenListener.Stub implements TaskSta
+                 final int cx = b.centerX();
+                 final boolean spans = b.width() > 1.5f * (panel[2] - panel[0]);
+                 if (spans || (cx >= panel[0] && cx < panel[2])) {
+-                    chosen = t;
+-                    break;
++                    if (chosen == null) chosen = t;
++                } else {
++                    otherScreen.add(t.taskId);
++                }
++            }
++            if (chosen == null && home == null && fresh != null) {
++                for (RunningTaskInfo r : fresh) {
++                    if (TopTaskTracker.isHomeTask(r)) {
++                        home = r;
++                        break;
++                    }
+                 }
+             }
+             if (chosen == null) chosen = home;
+             if (chosen == null || chosen == mTopTask) return this;
++            final TaskInfo chosenTask = chosen;
+             final List<TaskInfo> reordered = new java.util.ArrayList<>(mAllCachedTasks);
+-            reordered.remove(chosen);
++            reordered.removeIf(t -> t.taskId == chosenTask.taskId);
+             reordered.add(0, chosen);
+             return new CachedTaskInfo(reordered, mContext, mDisplayId, mActiveDeskId);
+         }
+@@ -613,6 +626,7 @@ public class TopTaskTracker extends ISplitScreenListener.Stub implements TaskSta
+             }
+             List<TaskInfo> visibleNonExcludedTasks = mAllCachedTasks.stream()
+                     .filter(t -> t.isVisible
++                            && !DuoPanels.isShownOnOtherScreen(t.taskId)   // Duo: not the app on the other screen
+                             && (t.baseIntent.getFlags() & FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) == 0
+                             && t.getActivityType() != ACTIVITY_TYPE_HOME
+                             && t.getActivityType() != ACTIVITY_TYPE_RECENTS)
+diff --git a/quickstep/src/com/android/quickstep/views/RecentsView.java b/quickstep/src/com/android/quickstep/views/RecentsView.java
+index cd8d4a334c..c52c24c590 100644
+--- a/quickstep/src/com/android/quickstep/views/RecentsView.java
++++ b/quickstep/src/com/android/quickstep/views/RecentsView.java
+@@ -2977,13 +2977,24 @@ public abstract class RecentsView<
+         return mClearAllShortTotalWidthTranslation;
+     }
+ 
++    /** Drops the tasks that stay visible on the Duo screen the overview is not on. */
++    private java.util.function.Predicate<GroupTask> duoOtherScreenFilter() {
++        return group -> {
++            for (Task t : group.getTasks()) {
++                if (com.android.launcher3.util.DuoPanels.isShownOnOtherScreen(t.key.id)) return false;
++            }
++            return true;
++        };
++    }
++
+     /**
+      * Reloads the view if anything in recents changed.
+      */
+     public void reloadIfNeeded() {
+         if (!mModel.isTaskListValid(mAppliedTaskListChangeId)) {
+             mModel.getTasks(this::applyLoadPlan, RecentsFilterState
+-                    .getFilter(mFilterState.getPackageNameToFilter(), mContainer.getDisplayId()));
++                    .getFilter(mFilterState.getPackageNameToFilter(), mContainer.getDisplayId())
++                    .and(duoOtherScreenFilter()));
+             Log.d(TAG, "reloadIfNeeded - getTasks: " + mAppliedTaskListChangeId);
+             if (enableRefactorTaskThumbnail()) {
+                 mRecentsViewModel.refreshAllTaskData();
+diff --git a/src/com/android/launcher3/util/DuoPanels.java b/src/com/android/launcher3/util/DuoPanels.java
+index 5d31b035cd..4843e87191 100644
+--- a/src/com/android/launcher3/util/DuoPanels.java
++++ b/src/com/android/launcher3/util/DuoPanels.java
+@@ -65,4 +65,16 @@ public final class DuoPanels {
+     public static boolean isRightHalf(int[][] halves, float x) {
+         return x >= (halves[0][2] + halves[1][0]) / 2f;
+     }
++
++    private static volatile java.util.Set<Integer> sOtherScreenTaskIds = java.util.Collections.emptySet();
++
++    /** The ids of the apps visible on the screen the overview is not on, noted when a gesture starts there. */
++    public static void setOtherScreenTaskIds(java.util.Set<Integer> ids) {
++        sOtherScreenTaskIds = ids;
++    }
++
++    /** True when the app stays visible on the other screen, so the overview leaves it out (as stock does). */
++    public static boolean isShownOnOtherScreen(int taskId) {
++        return sOtherScreenTaskIds.contains(taskId);
++    }
+ }
+-- 
+2.43.0
+
