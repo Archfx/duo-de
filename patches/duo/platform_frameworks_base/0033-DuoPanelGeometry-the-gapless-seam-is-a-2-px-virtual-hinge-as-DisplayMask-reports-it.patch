@@ -1,0 +1,160 @@
+From c0c6fd7234e7035f75392a768654b41f98c6bd3a Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Mon, 21 Dec 2026 15:47:23 +0000
+Subject: [PATCH] DuoPanelGeometry: the gapless seam is a 2 px virtual hinge,
+ as DisplayMask reports it
+
+Review finding RmSnwBrdr/duo-de#10. DuoPanelGeometry modelled the hinge gap disabled (MODE_GAPLESS) as a zero width hinge while the
+com.microsoft.device DisplayMask, with its own copy of the arithmetic, reported a 2 px seam. One value now: the seam is GAPLESS_SEAM_WIDTH (2) px
+straddling the panel boundary, the stock Duo behaviour apps see; the panels still tile the display exactly, and intersectsHinge only reports the
+seam for a rectangle that reaches past it on both sides (a window of exactly one panel does not). The file has no android.* reference any more
+(feature id literals), so the same source is compiled into the com.microsoft.device boot library. Tests: seam in all rotations, the rotation-0 hinge
+rects of both devices, the cases of the former HingeMath host test.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Iaac4f995185ff84e4d6dba359001a23278fc304e
+---
+ .../internal/policy/DuoPanelGeometry.java     | 44 ++++++++++++++++---
+ .../internal/policy/DuoPanelGeometryTest.java | 35 +++++++++++++--
+ 2 files changed, 68 insertions(+), 11 deletions(-)
+
+diff --git a/core/java/com/android/internal/policy/DuoPanelGeometry.java b/core/java/com/android/internal/policy/DuoPanelGeometry.java
+index ff55b7075766..9956c05d2c7e 100644
+--- a/core/java/com/android/internal/policy/DuoPanelGeometry.java
++++ b/core/java/com/android/internal/policy/DuoPanelGeometry.java
+@@ -51,14 +51,25 @@ public final class DuoPanelGeometry {
+      * policy registers); launchers pass it with ActivityOptions#setLaunchTaskDisplayAreaFeatureId.
+      */
+     public static int panelTasksFeatureId(int panel) {
+-        return android.window.DisplayAreaOrganizer.FEATURE_VENDOR_FIRST + 2 + 2 * panel;
++        return FEATURE_VENDOR_FIRST + 2 + 2 * panel;
+     }
+ 
+     /** The task display area feature id of the spanned area: tasks there cover both panels and the hinge. */
+     public static int spannedTasksFeatureId() {
+-        return android.window.DisplayAreaOrganizer.FEATURE_DEFAULT_TASK_CONTAINER;
++        return FEATURE_DEFAULT_TASK_CONTAINER;
+     }
+ 
++    // DisplayAreaOrganizer.FEATURE_VENDOR_FIRST and FEATURE_DEFAULT_TASK_CONTAINER. Literals so that this file has no
++    // android.* dependency: the same source is compiled on the host and into the com.microsoft.device boot library.
++    private static final int FEATURE_DEFAULT_TASK_CONTAINER = 1;
++    private static final int FEATURE_VENDOR_FIRST = 10_001;
++
++    /**
++     * Width of the virtual hinge seam reported when the hinge gap is disabled (MODE_GAPLESS): the panels touch, and the
++     * stock Duo still reports a 2 px hinge rect straddling the boundary so that apps know a window crosses it.
++     */
++    public static final int GAPLESS_SEAM_WIDTH = 2;
++
+     /** Physical panel width, hinge band width and panel height of a device, in natural orientation. */
+     public static final class Spec {
+         public final int panel;
+@@ -100,7 +111,8 @@ public final class DuoPanelGeometry {
+ 
+     /**
+      * The rects {panel 0, panel 1, hinge} for a display of the given size and rotation (Surface.ROTATION_*).
+-     * Spanned: both panels and the hinge band. Gapless: both panels and a zero-width hinge rect on the seam.
++     * Spanned: both panels and the hinge band. Gapless: both panels, which still tile the display exactly, and a
++     * {@link #GAPLESS_SEAM_WIDTH} px virtual hinge rect straddling their boundary (it overlaps each panel by 1 px).
+      * Single: panel 0 is the whole display, panel 1 and the hinge are empty (all zeros). Unknown: null.
+      */
+     public static int[][] layout(Spec spec, int displayWidth, int displayHeight, int rotation) {
+@@ -113,21 +125,39 @@ public final class DuoPanelGeometry {
+         int hinge = mode == MODE_SPANNED ? spec.hinge : 0;
+         int w = 2 * spec.panel + hinge;   // natural width
+         int h = spec.height;
++        int[] hingeRect = mode == MODE_SPANNED
++                ? new int[] {spec.panel, 0, spec.panel + hinge, h}
++                : new int[] {spec.panel - GAPLESS_SEAM_WIDTH / 2, 0, spec.panel + GAPLESS_SEAM_WIDTH / 2, h};
+         int[][] natural = {
+             {0, 0, spec.panel, h},
+             {spec.panel + hinge, 0, w, h},
+-            {spec.panel, 0, spec.panel + hinge, h}};
++            hingeRect};
+         int[][] out = new int[3][];
+         for (int i = 0; i < 3; i++) out[i] = rotate(natural[i], w, h, rotation);
+         return out;
+     }
+ 
+-    /** True when the rectangle {l,t,r,b} overlaps the hinge band (a zero-width hinge overlaps nothing). */
++    /**
++     * True when the rectangle {l,t,r,b} overlaps the hinge band (an empty hinge, as in a single panel posture, overlaps
++     * nothing). The virtual seam of a gapless display is only crossed by a rectangle that reaches past it on both sides,
++     * so a window that is exactly one panel does not see it although its edge touches the seam rect.
++     */
+     public static boolean intersectsHinge(int[][] layout, int left, int top, int right, int bottom) {
+         if (layout == null) return false;
+         int[] hinge = layout[HINGE];
+-        return hinge[0] < hinge[2] && hinge[1] < hinge[3]
+-                && left < hinge[2] && right > hinge[0] && top < hinge[3] && bottom > hinge[1];
++        if (!(hinge[0] < hinge[2] && hinge[1] < hinge[3]
++                && left < hinge[2] && right > hinge[0] && top < hinge[3] && bottom > hinge[1])) {
++            return false;
++        }
++        if (hinge[2] - hinge[0] == GAPLESS_SEAM_WIDTH) {   // vertical seam (rotation 0 and 2)
++            int centre = (hinge[0] + hinge[2]) / 2;
++            return left < centre && right > centre;
++        }
++        if (hinge[3] - hinge[1] == GAPLESS_SEAM_WIDTH) {   // horizontal seam (rotation 1 and 3)
++            int centre = (hinge[1] + hinge[3]) / 2;
++            return top < centre && bottom > centre;
++        }
++        return true;
+     }
+ 
+     /** Index of the panel containing the point, or -1 when it is on the hinge or outside both. */
+diff --git a/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java b/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java
+index 8e0312e5ab12..0627bdd31cf7 100644
+--- a/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java
++++ b/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java
+@@ -119,15 +119,42 @@ public class DuoPanelGeometryTest {
+     }
+ 
+     @Test
+-    public void gaplessHasZeroWidthSeam() {
++    public void gaplessHasTwoPixelVirtualSeam() {
+         int[][] l = DuoPanelGeometry.layout(D2, 2688, 1892, 0);
+         assertArrayEquals(new int[] {0, 0, 1344, 1892}, l[PANEL_0]);
+         assertArrayEquals(new int[] {1344, 0, 2688, 1892}, l[PANEL_1]);
+-        assertArrayEquals(new int[] {1344, 0, 1344, 1892}, l[HINGE]);
+-        assertFalse(DuoPanelGeometry.intersectsHinge(l, 1300, 0, 1400, 100));
++        assertArrayEquals(new int[] {1343, 0, 1345, 1892}, l[HINGE]);
++        assertTrue(DuoPanelGeometry.intersectsHinge(l, 1300, 0, 1400, 100));      // crosses the boundary
++        assertTrue(DuoPanelGeometry.intersectsHinge(l, 0, 0, 2688, 1892));        // spanned window
++        assertFalse(DuoPanelGeometry.intersectsHinge(l, 0, 0, 1344, 1892));       // exactly one panel
++        assertFalse(DuoPanelGeometry.intersectsHinge(l, 1344, 0, 2688, 1892));
++        assertFalse(DuoPanelGeometry.intersectsHinge(l, 0, 0, 1343, 1892));
+         int[][] r1 = DuoPanelGeometry.layout(D2, 1892, 2688, 1);
+         assertArrayEquals(new int[] {0, 1344, 1892, 2688}, r1[PANEL_0]);
+-        assertArrayEquals(new int[] {0, 1344, 1892, 1344}, r1[HINGE]);
++        assertArrayEquals(new int[] {0, 1343, 1892, 1345}, r1[HINGE]);
++        assertTrue(DuoPanelGeometry.intersectsHinge(r1, 0, 0, 1892, 2688));       // portrait spanned
++        assertFalse(DuoPanelGeometry.intersectsHinge(r1, 0, 0, 1892, 1344));      // portrait single panel
++        assertFalse(DuoPanelGeometry.intersectsHinge(
++                DuoPanelGeometry.layout(D2, 1892, 2688, 3), 0, 0, 1892, 1344));
++        assertTrue(DuoPanelGeometry.intersectsHinge(
++                DuoPanelGeometry.layout(D2, 2688, 1892, 2), 0, 0, 2688, 1892));   // 180 degrees
++    }
++
++    @Test
++    public void rotationZeroHingeOfBothDevices() {
++        // the rects com.microsoft.device DisplayMask reports (rotation 0, physical coordinates)
++        assertArrayEquals(new int[] {1344, 0, 1410, 1892}, DuoPanelGeometry.layout(D2, 2754, 1892, 0)[HINGE]);
++        assertArrayEquals(new int[] {0, 1344, 1892, 1410}, DuoPanelGeometry.layout(D2, 1892, 2754, 1)[HINGE]);
++        assertArrayEquals(new int[] {1344, 0, 1410, 1892}, DuoPanelGeometry.layout(D2, 2754, 1892, 2)[HINGE]);
++        assertArrayEquals(new int[] {0, 1344, 1892, 1410}, DuoPanelGeometry.layout(D2, 1892, 2754, 3)[HINGE]);
++        assertArrayEquals(new int[] {1350, 0, 1434, 1800}, DuoPanelGeometry.layout(D1, 2784, 1800, 0)[HINGE]);
++        assertArrayEquals(new int[] {0, 1350, 1800, 1434}, DuoPanelGeometry.layout(D1, 1800, 2784, 1)[HINGE]);
++        assertArrayEquals(new int[] {0, 1350, 1800, 1434}, DuoPanelGeometry.layout(D1, 1800, 2784, 3)[HINGE]);
++        // a window of one panel, or narrower than the hinge start, does not see the hinge; half of the display does
++        int[][] l = DuoPanelGeometry.layout(D2, 2754, 1892, 0);
++        assertFalse(DuoPanelGeometry.intersectsHinge(l, 0, 0, 1344, 1892));
++        assertFalse(DuoPanelGeometry.intersectsHinge(l, 0, 0, 1300, 1892));
++        assertTrue(DuoPanelGeometry.intersectsHinge(l, 0, 0, 1377, 1892));
+     }
+ 
+     @Test
+-- 
+2.43.0
+

@@ -1,0 +1,50 @@
+From cff0fd1890c7af4df48c0641de41124c84c692d9 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Fri, 4 Dec 2026 21:17:47 +0000
+Subject: [PATCH] Duo: an existing recents task opens on the screen of the
+ gesture
+
+startExistingRecents (the transient launch fast path the shell uses for
+the recents gesture) only looked for recents in the default task area
+and never reached the activity starter hook, so recents stayed spanned.
+Look in the panels too and move recents to the requested area before the
+transient launch notes the task above it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I911d72a3fe3e04705bbe19e138e2690d13c8dba9
+---
+ .../com/android/server/wm/ActivityStartController.java | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/wm/ActivityStartController.java b/services/core/java/com/android/server/wm/ActivityStartController.java
+index 51025d204b46..994793922912 100644
+--- a/services/core/java/com/android/server/wm/ActivityStartController.java
++++ b/services/core/java/com/android/server/wm/ActivityStartController.java
+@@ -645,8 +645,13 @@ public class ActivityStartController {
+     private boolean startExistingRecents(Intent intent, ActivityOptions options) {
+         final int activityType = mService.getRecentTasks().getRecentsComponent()
+                 .equals(intent.getComponent()) ? ACTIVITY_TYPE_RECENTS : ACTIVITY_TYPE_HOME;
+-        final Task rootTask = mService.mRootWindowContainer.getDefaultTaskDisplayArea()
++        Task rootTask = mService.mRootWindowContainer.getDefaultTaskDisplayArea()
+                 .getRootTask(WINDOWING_MODE_UNDEFINED, activityType);
++        if (rootTask == null && activityType == ACTIVITY_TYPE_RECENTS) {
++            // Duo two panel policy: recents may sit on the panel the last gesture started on
++            rootTask = mService.mRootWindowContainer.getDefaultDisplay().getItemFromTaskDisplayAreas(
++                    tda -> tda.getRootTask(WINDOWING_MODE_UNDEFINED, ACTIVITY_TYPE_RECENTS));
++        }
+         if (rootTask == null) return false;
+         final ActivityRecord r = rootTask.topRunningActivity();
+         if (r == null || (r.isVisibleRequested() && rootTask.isTopRootTaskInDisplayArea())
+@@ -663,6 +668,9 @@ public class ActivityStartController {
+         final Task task = r.getTask();
+         mService.deferWindowLayout();
+         try {
++            // Duo two panel policy: recents opens on the screen the gesture started on (before the transient launch
++            // notes the root task above it, which must be the one in the area recents ends up in)
++            DuoDisplayAreaPolicyProvider.moveRecentsToLaunchArea(task, options);
+             final Transition transition = r.mTransitionController.getCollectingTransition();
+             if (transition != null) {
+                 transition.setRemoteAnimationApp(r.app.getThread());
+-- 
+2.43.0
+

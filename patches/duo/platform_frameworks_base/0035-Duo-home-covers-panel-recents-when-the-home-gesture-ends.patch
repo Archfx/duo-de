@@ -1,0 +1,52 @@
+From d85cb61f4c036da68bb81adf091aede91e17651a Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 22 Dec 2026 21:55:01 +0000
+Subject: [PATCH] Duo: home covers panel recents when the home gesture ends
+
+With recents opened on one screen, it stayed there after a home swipe, invisible,
+and took the touches of that screen. When home comes to top, move recents back to
+the spanned area first, where home covers it.
+
+Not enough alone: the app of the gesture came straight back. The next two patches
+continue from here, and "Duo: the home gesture closes its screen when it finishes"
+replaces most of this change.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Change-Id: Ic0691b2f0b553b19edb3989a3d3f72acb63744c9
+---
+ .../android/server/wm/TaskDisplayArea.java    | 19 +++++++++++++------
+ 1 file changed, 13 insertions(+), 6 deletions(-)
+
+diff --git a/services/core/java/com/android/server/wm/TaskDisplayArea.java b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+index 509e38dc5ab2..df26dd4aa32a 100644
+--- a/services/core/java/com/android/server/wm/TaskDisplayArea.java
++++ b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+@@ -375,12 +375,19 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
+             if (DuoDisplayAreaPolicyProvider.sTransientStart
+                     || (homeTop != null && mTransitionController.isTransientCollect(homeTop))) {
+                 DuoDisplayAreaPolicyProvider.transientHideFocusedPanel(mDisplayContent);
+-            } else if (DuoDisplayAreaPolicyProvider.sHomeAction) {
+-                DuoDisplayAreaPolicyProvider.minimizeFocusedPanel(mDisplayContent);
+-                // Home stays below the panels, so give it the focus explicitly: after Home, Back and the keys go to
+-                // the launcher, not to the app on the other screen. The display itself still comes to top.
+-                DuoDisplayAreaPolicyProvider.sHomeFocus = true;
+-                mRootWindowContainer.positionChildAt(POSITION_TOP, mDisplayContent, false /* includingParents */);
++            } else {
++                // Home really comes to top, by a Home action or because the recents gesture ended at home. A recents
++                // task the gesture put in a panel goes back to the default area first: home, positioned on top right
++                // below, then covers it as in the stock single area, and it stops swallowing the touches.
++                DuoDisplayAreaPolicyProvider.moveRecentsToDefaultArea(mDisplayContent);
++                if (DuoDisplayAreaPolicyProvider.sHomeAction) {
++                    DuoDisplayAreaPolicyProvider.minimizeFocusedPanel(mDisplayContent);
++                    // Home stays below the panels, so give it the focus explicitly: after Home, Back and the keys go
++                    // to the launcher, not to the app on the other screen. The display itself still comes to top.
++                    DuoDisplayAreaPolicyProvider.sHomeFocus = true;
++                    mRootWindowContainer.positionChildAt(POSITION_TOP, mDisplayContent,
++                            false /* includingParents */);
++                }
+             }
+         } else if (moveToTop && DuoDisplayAreaPolicyProvider.sHomeFocus) {
+             // A task other than home comes to top: the focus goes with it
+-- 
+2.43.0
+

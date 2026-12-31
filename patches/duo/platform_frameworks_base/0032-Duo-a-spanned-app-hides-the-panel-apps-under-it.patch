@@ -1,0 +1,67 @@
+From a64892bb51aef8335188448b45a46e12eecbb096 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Mon, 21 Dec 2026 15:30:39 +0000
+Subject: [PATCH] Duo: a spanned app hides the panel apps under it
+
+Review finding RmSnwBrdr/duo-de#27. Occlusion is only computed among the children of one parent, and a spanned app (default task area) is not a
+sibling of the root tasks of the panel task areas, so the panel apps stayed visible and RESUMED under it: video, audio and rendering went on
+behind a fullscreen spanned app. TaskFragment#getVisibility now reports a panel root task as invisible while a standard, opaque, visible task of
+the default task area covers the display. Home, recents (the transient-hide logic keeps its own rules), a translucent spanned app and a spanned
+app that home is on top of do not hide the panels, so they come back as soon as the spanned app goes. No force hide flag is used, so it cannot
+interfere with a panel minimized by Home.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I0b71ce507cc95cd4718c2da4304ad40e89663253
+---
+ .../com/android/server/wm/TaskFragment.java   | 28 +++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/TaskFragment.java b/services/core/java/com/android/server/wm/TaskFragment.java
+index 6ee790889d59..aec97bb1b160 100644
+--- a/services/core/java/com/android/server/wm/TaskFragment.java
++++ b/services/core/java/com/android/server/wm/TaskFragment.java
+@@ -1374,6 +1374,11 @@ class TaskFragment extends WindowContainer<WindowContainer> {
+             return TASK_FRAGMENT_VISIBILITY_INVISIBLE;
+         }
+ 
++        if (thisTask != null && parent.asTask() == null && DuoDisplayAreaPolicyProvider.isActive()
++                && isDuoCoveredBySpannedApp(thisTask, starting)) {
++            return TASK_FRAGMENT_VISIBILITY_INVISIBLE;
++        }
++
+         boolean gotTranslucentFullscreen = false;
+         boolean gotTranslucentAdjacent = false;
+         boolean shouldBeVisible = true;
+@@ -1492,6 +1497,29 @@ class TaskFragment extends WindowContainer<WindowContainer> {
+         return otherTf.isTranslucent(starting) && getBounds().intersect(otherTf.getBounds());
+     }
+ 
++    /**
++     * Duo two panel policy: a spanned app (a standard task of the default task area, drawn over both panels) occludes
++     * the root tasks of the panel task areas, which are in other display areas, so the sibling check above never sees
++     * it. Without this the panel apps stay resumed under it. Home, recents and a translucent app do not hide the
++     * panels; an app that is itself covered (home on top of it) does not either.
++     */
++    private boolean isDuoCoveredBySpannedApp(Task panelTask, ActivityRecord starting) {
++        final TaskDisplayArea own = panelTask.getDisplayArea();
++        if (own == null || !(own.getRootDisplayArea() instanceof DuoDisplayAreaPolicyProvider.PanelGroup)) {
++            return false;
++        }
++        final TaskDisplayArea spanned = panelTask.mDisplayContent.getDefaultTaskDisplayArea();
++        if (spanned == null || spanned == own) return false;
++        for (int i = spanned.getChildCount() - 1; i >= 0; i--) {
++            final Task t = spanned.getChildAt(i).asTask();
++            if (t == null || !t.isActivityTypeStandard() || !hasRunningActivity(t)) continue;
++            if (t.getVisibility(starting) == TASK_FRAGMENT_VISIBILITY_VISIBLE && !t.isTranslucent(starting)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     private static boolean hasRunningActivity(WindowContainer wc) {
+         if (wc.asTaskFragment() != null) {
+             return wc.asTaskFragment().topRunningActivity() != null;
+-- 
+2.43.0
+
