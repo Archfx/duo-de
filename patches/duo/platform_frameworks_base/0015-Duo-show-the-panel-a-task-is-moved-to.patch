@@ -1,7 +1,7 @@
-From 9843e7e1ced6e9136298b04230649a267be21af2 Mon Sep 17 00:00:00 2001
+From bfd2e13ee2d6c532ba466e4ad7f3c0fb6864461a Mon Sep 17 00:00:00 2001
 From: Michael Kostersitz <mkostersitz@mac.com>
 Date: Sun, 22 Nov 2026 19:56:24 +0000
-Subject: [PATCH 15/26] Duo: show the panel a task is moved to
+Subject: [PATCH 14/22] Duo: show the panel a task is moved to
 
 A panel whose tasks all left it (an app spanned, or moved to the other
 screen) is hidden by the shell at the end of that transition, and a plain
@@ -39,5 +39,5 @@ index 59d36e2d499d..e2e08898038d 100644
          if (root.isForceHidden()) {
              // minimized by a Home action on its panel: a task the user asks for explicitly must appear, and the flag is
 -- 
-2.56.1
+2.43.0
 

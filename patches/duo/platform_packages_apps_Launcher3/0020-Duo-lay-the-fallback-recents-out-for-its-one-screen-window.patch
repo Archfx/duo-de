@@ -1,0 +1,57 @@
+From 5a5780a1d35a4882859065a6b157a456731a9c57 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Mon, 28 Dec 2026 23:30:52 +0000
+Subject: [PATCH] Duo: lay the fallback recents out for its one screen window
+
+The window size was rebuilt from the configuration in dp, which is rounded:
+757dp at 400dpi is 1893px on a screen that is 1892px high. The window was then
+not recognized as one screen, the overview was laid out for both screens and
+the left one opened scrolled past its cards. Use the exact window bounds.
+
+The profile of the fallback recents is now one screen wide, so the check
+whether a gesture started on home asks for the size of the whole display.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Change-Id: I10d5becbfbe12b5863db04d47c19bd4435701138
+---
+ quickstep/src/com/android/quickstep/InputConsumerUtils.kt | 5 +++--
+ src/com/android/launcher3/util/DuoPanels.java             | 7 +++----
+ 2 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/quickstep/src/com/android/quickstep/InputConsumerUtils.kt b/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
+index b3dcf15911..4d1b7f8138 100644
+--- a/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
++++ b/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
+@@ -772,8 +772,9 @@ object InputConsumerUtils {
+         // started on shows home: it is the launcher's gesture, not "go home from an app".
+         val duoPanelShowsHome =
+             gestureState.runningTask?.isHomeTask == true &&
+-                container.deviceProfile.deviceProperties.let {
+-                    DuoPanels.overviewPanel(it.widthPx, it.heightPx) != null
++                // the whole display: the profile of the fallback recents is one screen wide
++                DisplayController.INSTANCE.get(container.asContext()).info.currentSize.let {
++                    DuoPanels.overviewPanel(it.x, it.y) != null
+                 }
+         return if (
+             hasWindowFocus ||
+diff --git a/src/com/android/launcher3/util/DuoPanels.java b/src/com/android/launcher3/util/DuoPanels.java
+index 98b193954b..5e74ea9cb7 100644
+--- a/src/com/android/launcher3/util/DuoPanels.java
++++ b/src/com/android/launcher3/util/DuoPanels.java
+@@ -83,10 +83,9 @@ public final class DuoPanels {
+     public static Rect panelWindowBounds(Context context, int displayWidthPx, int displayHeightPx) {
+         int[][] halves = halves(displayWidthPx, displayHeightPx);
+         if (halves == null) return null;
+-        android.content.res.Resources res = context.getResources();
+-        Rect bounds = new Rect(0, 0,
+-                Math.round(res.getConfiguration().screenWidthDp * res.getDisplayMetrics().density),
+-                Math.round(res.getConfiguration().screenHeightDp * res.getDisplayMetrics().density));
++        // The exact window size. The size in dp is rounded: 757dp at 400dpi is 1893px on a screen that is 1892px high.
++        Rect bounds = new Rect(context.getResources().getConfiguration().windowConfiguration.getBounds());
++        bounds.offsetTo(0, 0);
+         int panelWidth = halves[0][2] - halves[0][0];
+         return Math.abs(bounds.width() - panelWidth) <= 2 && bounds.height() <= displayHeightPx ? bounds : null;
+     }
+-- 
+2.43.0
+

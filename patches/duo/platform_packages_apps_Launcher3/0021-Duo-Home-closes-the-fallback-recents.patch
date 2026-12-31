@@ -1,0 +1,40 @@
+From f909a353c97af3807fac6920bf038157123e2abc Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Mon, 28 Dec 2026 23:30:52 +0000
+Subject: [PATCH] Duo: Home closes the fallback recents
+
+With another home app, home is already visible below the two screens. Starting
+it again is an empty transition, so the recents transition never ended and
+recents stayed open. Close it the way a tap on its empty area does when the
+home app is started again.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Change-Id: Ie0c90dd5599d290445effd147d136fdb09a930a2
+---
+ .../com/android/quickstep/TaskAnimationManager.java    | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/quickstep/src/com/android/quickstep/TaskAnimationManager.java b/quickstep/src/com/android/quickstep/TaskAnimationManager.java
+index 9f04191656..c3d9a17ac3 100644
+--- a/quickstep/src/com/android/quickstep/TaskAnimationManager.java
++++ b/quickstep/src/com/android/quickstep/TaskAnimationManager.java
+@@ -121,6 +121,16 @@ public class TaskAnimationManager implements RecentsAnimationCallbacks.RecentsAn
+                     && containerInterface.getCreatedContainer() != null) {
+                 RecentsView recentsView = containerInterface.getCreatedContainer()
+                         .getOverviewPanel();
++                if (recentsView != null && containerInterface instanceof FallbackActivityInterface
++                        && task.configuration.windowConfiguration.getActivityType() == ACTIVITY_TYPE_HOME) {
++                    // Home while the separate recents activity is open and its gesture still holds the app as a live
++                    // tile. On a Duo screen home is already showing below, so nothing changes for the system and the
++                    // gesture never ends: close recents like a tap on its empty area does.
++                    TaskStackChangeListeners.getInstance().unregisterTaskStackListener(
++                            mLiveTileRestartListener);
++                    recentsView.startHome();
++                    return;
++                }
+                 if (recentsView != null) {
+                     recentsView.launchSideTaskInLiveTileModeForRestartedApp(task.taskId);
+                     TaskStackChangeListeners.getInstance().unregisterTaskStackListener(
+-- 
+2.43.0
+

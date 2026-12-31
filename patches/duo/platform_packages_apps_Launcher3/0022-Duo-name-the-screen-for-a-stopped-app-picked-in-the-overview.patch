@@ -1,0 +1,81 @@
+From 346a93dbf20fbf7264075433676dc5473cb44ca6 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 29 Dec 2026 01:18:42 +0000
+Subject: [PATCH] Duo: name the screen for a stopped app picked in the overview
+
+Tell the system which screen the overview is on when the picked app is not
+running any more, or it opens over both screens. A running app comes back on
+its own screen, so nothing is named for it.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Change-Id: I72e175ac150d0f9f8a88171ff171b1edc1330cfd
+---
+ .../src/com/android/quickstep/views/TaskView.kt |  9 +++++++++
+ src/com/android/launcher3/util/DuoPanels.java   | 17 +++++++++++++++++
+ 2 files changed, 26 insertions(+)
+
+diff --git a/quickstep/src/com/android/quickstep/views/TaskView.kt b/quickstep/src/com/android/quickstep/views/TaskView.kt
+index effda1cea6..f68db4b7c6 100644
+--- a/quickstep/src/com/android/quickstep/views/TaskView.kt
++++ b/quickstep/src/com/android/quickstep/views/TaskView.kt
+@@ -63,6 +63,7 @@ import com.android.launcher3.model.data.TaskViewItemInfo
+ import com.android.launcher3.testing.TestLogging
+ import com.android.launcher3.testing.shared.TestProtocol
+ import com.android.launcher3.util.CancellableTask
++import com.android.launcher3.util.DuoPanels
+ import com.android.launcher3.util.Executors
+ import com.android.launcher3.util.KFloatProperty
+ import com.android.launcher3.util.MultiPropertyDelegate
+@@ -1598,6 +1599,10 @@ constructor(
+         val opts =
+             container.getActivityLaunchOptions(this, null).apply {
+                 options.launchDisplayId = displayId
++                // Duo: an app that is not running opens on the screen the overview is on
++                DuoPanels.launchFeatureForPick(context, firstTaskContainer.task.key.id).let {
++                    if (it != -1) options.setLaunchTaskDisplayAreaFeatureId(it)
++                }
+                 // On external displays the default windowing mode is not fullscreen. To make
+                 // sure fullscreen apps remain fullscreen we set the windowing mode explicitly.
+                 options.launchWindowingMode = WINDOWING_MODE_FULLSCREEN
+@@ -1688,6 +1693,10 @@ constructor(
+                 }
+                 .apply {
+                     launchDisplayId = display?.displayId ?: Display.DEFAULT_DISPLAY
++                    // Duo: an app that is not running opens on the screen the overview is on
++                    DuoPanels.launchFeatureForPick(context, firstTaskContainer.task.key.id).let {
++                        if (it != -1) setLaunchTaskDisplayAreaFeatureId(it)
++                    }
+                     if (isQuickSwitch) {
+                         setFreezeRecentTasksReordering()
+                     }
+diff --git a/src/com/android/launcher3/util/DuoPanels.java b/src/com/android/launcher3/util/DuoPanels.java
+index 5e74ea9cb7..4b3d81c8bf 100644
+--- a/src/com/android/launcher3/util/DuoPanels.java
++++ b/src/com/android/launcher3/util/DuoPanels.java
+@@ -90,6 +90,23 @@ public final class DuoPanels {
+         return Math.abs(bounds.width() - panelWidth) <= 2 && bounds.height() <= displayHeightPx ? bounds : null;
+     }
+ 
++    /**
++     * Feature id of the task area an app picked in the overview opens in: the screen the overview is on when the app is
++     * not running any more. -1 (let the system decide) for a running app, which comes back on its own screen, and when
++     * there are no two screens.
++     */
++    public static int launchFeatureForPick(Context context, int taskId) {
++        // the whole display: the device profile of the fallback overview is one screen wide
++        android.graphics.Point size = DisplayController.INSTANCE.get(context).getInfo().currentSize;
++        int feature = overviewPanelFeature(size.x, size.y);
++        if (feature == -1) return -1;
++        for (android.app.ActivityManager.RunningTaskInfo t
++                : android.app.ActivityTaskManager.getInstance().getTasks(Integer.MAX_VALUE)) {
++            if (t.taskId == taskId) return -1;
++        }
++        return feature;
++    }
++
+     public static boolean isSpannedLandscape(int widthPx, int heightPx) {
+         return halves(widthPx, heightPx) != null;
+     }
+-- 
+2.43.0
+

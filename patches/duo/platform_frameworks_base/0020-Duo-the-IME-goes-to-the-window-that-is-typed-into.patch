@@ -1,7 +1,7 @@
-From 9bc9f656e90872eeb808f206578c86afacf4614a Mon Sep 17 00:00:00 2001
+From 56ae0ab2eec23d82b333487bf8ca1b6ce41ee3f1 Mon Sep 17 00:00:00 2001
 From: Michael Kostersitz <mkostersitz@mac.com>
 Date: Tue, 24 Nov 2026 16:55:40 +0000
-Subject: [PATCH 20/26] Duo: the IME goes to the window that is typed into
+Subject: [PATCH 19/22] Duo: the IME goes to the window that is typed into
 
 With an app on each screen both are fullscreen in their own display area, and
 the IME layering target was simply the topmost window that can take the IME:
@@ -39,5 +39,5 @@ index 2f25587ee91f..844c6cf2b893 100644
              Slog.i(TAG_WM, "isVisibleRequestedOrAdding " + this + ": "
                      + isVisibleRequestedOrAdding() + " isVisible: " + (isVisible()
 -- 
-2.56.1
+2.43.0
 

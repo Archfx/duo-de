@@ -1,7 +1,7 @@
-From a46d721af969a0e69f848f2bf084f93fdaa43546 Mon Sep 17 00:00:00 2001
+From 6315b4c3048e59e38bd8c45c2f25a05c8a31146f Mon Sep 17 00:00:00 2001
 From: Michael Kostersitz <mkostersitz@mac.com>
 Date: Wed, 2 Dec 2026 22:06:47 +0000
-Subject: [PATCH 17/17] Duo: only pick up an app from its own screen
+Subject: [PATCH] Duo: only pick up an app from its own screen
 
 A pull up on the screen showing home moved the app from the other screen
 there (seen with Microsoft Launcher as home). An app on one screen is now
@@ -57,5 +57,5 @@ index 8b5f0a610b..c514e1d692 100644
          final long rest = duoRestMs(ev);
          final int decision = spanned
 -- 
-2.56.1
+2.43.0
 
