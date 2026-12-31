@@ -1,0 +1,430 @@
+From ff415e39a531742cc8632c9c239c1ebe63319c7a Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 20 Dec 2026 09:56:50 +0000
+Subject: [PATCH] Duo: remove the pen charging options, DuoPen has them
+
+Both options were off by default, so starting the app turned the charger off
+behind DuoPen's back. DuoPen is now the only app that controls it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ app/src/main/AndroidManifest.xml              |  13 --
+ app/src/main/java/me/phh/treble/app/Duo.kt    | 163 ------------------
+ .../java/me/phh/treble/app/DuoSettings.kt     |  29 ----
+ .../java/me/phh/treble/app/MSPenCharger.kt    |  86 ---------
+ app/src/main/res/drawable/ms_pen_icon.xml     |  12 --
+ app/src/main/res/xml/pref_duo.xml             |  15 --
+ 6 files changed, 318 deletions(-)
+ delete mode 100644 app/src/main/java/me/phh/treble/app/MSPenCharger.kt
+ delete mode 100644 app/src/main/res/drawable/ms_pen_icon.xml
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 0b30cc9..25d3277 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -136,19 +136,6 @@
+ 
+         <activity android:name=".DebugSensors" />
+ 
+-        <service
+-            android:name=".MsPENTileService"
+-            android:exported="true"
+-            android:label="Pen Charger"
+-            android:icon="@drawable/ms_pen_icon"
+-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+-            <intent-filter>
+-                <action android:name="android.service.quicksettings.action.PEN_Tile" />
+-            </intent-filter>
+-            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+-            android:value="true" />
+-        </service>
+-
+     </application>
+ 
+ </manifest>
+diff --git a/app/src/main/java/me/phh/treble/app/Duo.kt b/app/src/main/java/me/phh/treble/app/Duo.kt
+index 48e6129..aceb07e 100644
+--- a/app/src/main/java/me/phh/treble/app/Duo.kt
++++ b/app/src/main/java/me/phh/treble/app/Duo.kt
+@@ -4,27 +4,8 @@ import android.content.Context
+ import android.content.SharedPreferences
+ import android.preference.PreferenceManager
+ import android.util.Log
+-import android.content.Intent
+-import android.content.IntentFilter
+-import java.io.File
+-import java.lang.Exception
+-import me.phh.treble.app.MSPenCharger
+-import me.phh.treble.app.WirelessPenChargerBroadcastReceiver
+-import android.os.ServiceManager
+-import android.os.RemoteException
+-import android.os.SystemProperties
+-import android.os.Handler
+-import android.os.Looper
+-import androidx.preference.SwitchPreference
+-import android.os.BatteryManager;
+-import android.widget.Toast;
+ 
+ object Duo: EntryStartup {
+-    var ctxt: Context? = null
+-    private var isDuo2: Boolean = false
+-    private var penChargerBroadcastReceiver: WirelessPenChargerBroadcastReceiver? = null
+-    private var penChargerIntentFilter: IntentFilter? = null
+-
+     val spListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+         when(key) {
+             DuoSettings.disableHingeGap -> {
+@@ -60,77 +41,6 @@ object Duo: EntryStartup {
+ 
+             }
+             
+-            DuoSettings.wirelessPenCharging -> {
+-                // Retrieve the boolean value from shared preferences
+-                val b = sp.getBoolean(key, false)
+-                val value = if(b) "1" else "0"
+-                Misc.safeSetprop("persist.sys.phh.duo.pen_charger_enabled", value)
+-
+-                val chargeWhenPluggedIn : Boolean = SystemProperties.get("persist.sys.phh.duo.charge_pen_when_device_charging", "0") == "1"
+-                // val readvalue = MSPenCharger.readPenCharger()
+-                // Log.e("PHH", "Current value in the ms_pen_charger file (current value: $readvalue)")
+-                if (isDuo2 && !chargeWhenPluggedIn) {  
+-                    when (b) {
+-                        true -> {
+-                            val result = MSPenCharger.turnOnPenCharger()
+-                            if (result == 0) {
+-                                Log.d("PHH", "Pen charger started successfully")
+-                            } else {
+-                                Log.e("PHH", "Failed to start pen charger (error code: $result)")
+-                            }
+-                        }
+-                        false -> {
+-                            val result = MSPenCharger.turnOffPenCharger()
+-                            if (result == 0) {
+-                                Log.d("PHH", "Pen charger stopped successfully")
+-                            } else {
+-                                Log.e("PHH", "Failed to stop pen charger (error code: $result)")
+-                            }
+-                        }
+-                    }                   
+-                }
+-
+-                if(chargeWhenPluggedIn){
+-                    val c = this.ctxt
+-                    Handler(Looper.getMainLooper()).post {
+-                        Toast.makeText(c, "Pen will not charge while charge with device option is enabled!", Toast.LENGTH_SHORT).show()
+-                    }
+-                }
+-            }
+-
+-            DuoSettings.chargePenOnlyWhenDeviceIsCharging -> {
+-                val b = sp.getBoolean(key, false)
+-                val value = if(b) "1" else "0"
+-                Misc.safeSetprop("persist.sys.phh.duo.charge_pen_when_device_charging", value)
+-                if (isDuo2) {  
+-                    when (b) {
+-                        true -> {
+-                            //Check current state.
+-                            setupBroadcastListener()
+-
+-                            //Do an initial check.
+-                            if(isDeviceCharging()){
+-                                MSPenCharger.turnOnPenCharger()
+-                            }
+-                            else{
+-                                MSPenCharger.turnOffPenCharger()
+-                            }
+-                        }
+-                        false -> {
+-                            destroyBroadcastListener()
+-
+-                            //Handle change if the pen charger is enabled.
+-                            if(SystemProperties.get("persist.sys.phh.duo.pen_charger_enabled", "0") == "1"){
+-                                MSPenCharger.turnOnPenCharger()
+-                            }
+-                            else{
+-                                MSPenCharger.turnOffPenCharger()
+-                            }
+-                        }
+-                    }                   
+-                }
+-            }
+-
+             DuoSettings.peekModeEnabled -> {
+                 val b = sp.getBoolean(key, false)
+                 val value = if(b) "1" else "0"
+@@ -139,83 +49,10 @@ object Duo: EntryStartup {
+         }
+     }
+ 
+-    private fun setupBroadcastListener() {
+-        //Unregister if there are still some dangling loose ends to handle.
+-        try{
+-            if(penChargerBroadcastReceiver != null){
+-                this.ctxt?.unregisterReceiver(penChargerBroadcastReceiver)
+-            }
+-        } catch (e: IllegalArgumentException){
+-            // Do nothing. the register is already unregistered it seems.
+-        }
+-
+-        // create broadcast receiver.
+-        penChargerBroadcastReceiver = WirelessPenChargerBroadcastReceiver()
+-
+-        // On power change, the broadcast receiver should act.
+-        penChargerIntentFilter = IntentFilter().also{ intentFilter -> 
+-            intentFilter.addAction("android.intent.action.ACTION_POWER_CONNECTED")
+-            intentFilter.addAction("android.intent.action.ACTION_POWER_DISCONNECTED")
+-            this.ctxt?.registerReceiver(penChargerBroadcastReceiver, intentFilter)
+-            Log.d("PHH", "Broadcast Receiver registered for pen charger!")
+-        }
+-    }
+-
+-    private fun destroyBroadcastListener(){
+-        try{
+-            penChargerBroadcastReceiver?.let{
+-                this.ctxt?.unregisterReceiver(it)
+-                Log.d("PHH", "Broadcast Receiver unregistered for pen charger!")
+-            }
+-        } catch (e: IllegalArgumentException){
+-            // Do nothing. the register is already unregistered it seems.
+-        }
+-
+-    }
+-
+-    private fun isDeviceCharging() : Boolean {
+-        var batteryManager : BatteryManager = ctxt?.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+-        return batteryManager.isCharging();
+-    }
+-
+     override fun startup(ctxt: Context) {
+         if(!DuoSettings.enabled()) return
+         Log.d("PHH", "Starting Duo service")
+         val sp = PreferenceManager.getDefaultSharedPreferences(ctxt)
+         sp.registerOnSharedPreferenceChangeListener(spListener)
+-
+-        val hardware = SystemProperties.get("ro.hardware", "N/A")
+-        if (hardware == "surfaceduo2") {
+-            isDuo2 = true
+-        }
+-
+-        this.ctxt = ctxt.applicationContext
+-
+-        //Read the current duo preferences and act on it.
+-        if(isDuo2){
+-            val chargeWhenPluggedIn : Boolean = SystemProperties.get("persist.sys.phh.duo.charge_pen_when_device_charging", "0") == "1"
+-            val penChargerEnabled : Boolean = SystemProperties.get("persist.sys.phh.duo.pen_charger_enabled", "0") == "1"
+-            // The device just started, the broadcast receiver is not setup, set it up if enabled.
+-            if(chargeWhenPluggedIn){
+-                setupBroadcastListener()
+-
+-                if(isDeviceCharging()){
+-                    MSPenCharger.turnOnPenCharger()
+-                }
+-                else{
+-                    MSPenCharger.turnOffPenCharger()
+-                }
+-            }
+-
+-            //Only turn the pen charger on if explictly enabled, and the plug-in option is disabled.
+-            if(penChargerEnabled && !chargeWhenPluggedIn){
+-                MSPenCharger.turnOnPenCharger()
+-            }
+-
+-            //In case for users that have the device default set to ON, but have left the option off.
+-            if(!penChargerEnabled && !chargeWhenPluggedIn){
+-                MSPenCharger.turnOffPenCharger()
+-            }
+-        }
+     }
+ }
+diff --git a/app/src/main/java/me/phh/treble/app/DuoSettings.kt b/app/src/main/java/me/phh/treble/app/DuoSettings.kt
+index d0a8cca..8d0c129 100644
+--- a/app/src/main/java/me/phh/treble/app/DuoSettings.kt
++++ b/app/src/main/java/me/phh/treble/app/DuoSettings.kt
+@@ -2,18 +2,11 @@ package me.phh.treble.app
+ 
+ import android.os.Bundle
+ import android.os.SystemProperties
+-import androidx.preference.SwitchPreference
+-import androidx.preference.PreferenceCategory
+-import androidx.preference.ListPreference
+-import android.util.Log
+ 
+ 
+ object DuoSettings : Settings {
+     val disableHingeGap = "key_disable_hinge_gap"
+     val lockSingleScreenPosture = "key_duo_posture_lock"
+-    val penChargingCategory = "key_duo_pen_charging_category"
+-    val wirelessPenCharging = "wireless_pen_charging"
+-    val chargePenOnlyWhenDeviceIsCharging = "charge_pen_while_device_is_charging"
+     val peekModeEnabled = "key_duo_show_peek_overlay"
+     val peekModeHingeClockPosition = "key_duo_hinge_clock_peek_location"
+ 
+@@ -26,28 +19,6 @@ class DuoSettingsFragment : SettingsFragment() {
+     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+         super.onCreatePreferences(savedInstanceState, rootKey)
+         android.util.Log.d("PHH", "Loading duo fragment ${DuoSettings.enabled()}")
+-
+-        // Check hardware property and hide wirelessPenCharging if condition met
+-        val hardware = SystemProperties.get("ro.hardware", "N/A")
+-        if (hardware == "surfaceduo") {
+-            val wirelessPenChargingPref: SwitchPreference? = findPreference(DuoSettings.wirelessPenCharging)
+-            wirelessPenChargingPref?.let {
+-                preferenceScreen.removePreference(it)
+-                Log.d("PHH", "Wireless Pen Charging preference removed for hardware: $hardware")
+-            }
+-
+-            val chargePenOnlyWhenDeviceIsChargingPreference: SwitchPreference? = findPreference(DuoSettings.chargePenOnlyWhenDeviceIsCharging)
+-            chargePenOnlyWhenDeviceIsChargingPreference?.let {
+-                preferenceScreen.removePreference(it)
+-                Log.d("PHH", "Wireless Pen Charger during device charge preference removed for hardware: $hardware")
+-            }
+-
+-            val penChargingPreferenceCategory: PreferenceCategory? = findPreference(DuoSettings.penChargingCategory)
+-            penChargingPreferenceCategory?.let{
+-                preferenceScreen.removePreference(it)
+-                Log.d("PHH", "Removed Pen Charging category for hardware: $hardware")
+-            }
+-        }
+     }
+ 
+ }
+diff --git a/app/src/main/java/me/phh/treble/app/MSPenCharger.kt b/app/src/main/java/me/phh/treble/app/MSPenCharger.kt
+deleted file mode 100644
+index e6805be..0000000
+--- a/app/src/main/java/me/phh/treble/app/MSPenCharger.kt
++++ /dev/null
+@@ -1,86 +0,0 @@
+-package me.phh.treble.app
+-
+-import android.service.quicksettings.TileService
+-import android.content.BroadcastReceiver
+-import android.content.Intent
+-import android.content.Context
+-import android.os.SystemProperties
+-import android.util.Log
+-
+-object MSPenCharger {
+-    init {
+-        System.loadLibrary("ms_pen_charger")
+-    }
+-
+-    @JvmStatic
+-    external fun turnOnPenCharger(): Int
+-
+-    @JvmStatic
+-    external fun turnOffPenCharger(): Int
+-
+-    @JvmStatic
+-    external fun readPenCharger(): Int
+-}
+-
+-class MsPENTileService: TileService() {
+-
+-    // Called when the user adds your tile.
+-    override fun onTileAdded() {
+-      super.onTileAdded()
+-    }
+-    // Called when your app can update your tile.
+-    override fun onStartListening() {
+-      super.onStartListening()
+-    }
+-  
+-    // Called when your app can no longer update your tile.
+-    override fun onStopListening() {
+-      super.onStopListening()
+-    }
+-  
+-    // Called when the user taps on your tile in an active or inactive state.
+-    override fun onClick() {
+-      super.onClick()
+-    }
+-    // Called when the user removes your tile.
+-    override fun onTileRemoved() {
+-      super.onTileRemoved()
+-    }
+-  }
+-
+-
+-// This should only work when the broadcast receiver is registered
+-// and ready to change the power state of the pen charger.
+-public class WirelessPenChargerBroadcastReceiver: BroadcastReceiver() {
+-  private var isDuo2: Boolean = false
+-
+-  companion object {
+-    const val TAG = "WIRELESS PEN CHARGER"
+-  }
+-
+-  override fun onReceive(context: Context, intent: Intent){
+-    val action: String? = intent.getAction()
+-    isDuo2 = SystemProperties.get("ro.hardware", "N/A") == "surfaceduo2"
+-
+-    Log.d(TAG, "Received intent! Broadcaster should be working as expected. Action:" + action)
+-
+-    //exit early if duo 1 is here
+-    if(!isDuo2){
+-      Log.d(TAG, "Exiting as this device is not a duo 2")
+-      return
+-    }
+-    
+-    when(action){
+-      "android.intent.action.ACTION_POWER_CONNECTED" -> {
+-        // Turn power on.
+-        MSPenCharger.turnOnPenCharger()
+-        Log.d(TAG, "Pen Charger turned on from plugged in event.")
+-      }
+-      "android.intent.action.ACTION_POWER_DISCONNECTED" -> {
+-        // Shut power off.
+-        MSPenCharger.turnOffPenCharger()
+-        Log.d(TAG, "Pen Charger turned off from unplugged event.")
+-      }
+-    }
+-  }
+-}
+diff --git a/app/src/main/res/drawable/ms_pen_icon.xml b/app/src/main/res/drawable/ms_pen_icon.xml
+deleted file mode 100644
+index 37e2342..0000000
+--- a/app/src/main/res/drawable/ms_pen_icon.xml
++++ /dev/null
+@@ -1,12 +0,0 @@
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="24dp"
+-    android:height="24dp"
+-    android:viewportWidth="24"
+-    android:viewportHeight="24"
+-    android:tint="?attr/colorControlNormal">
+-
+-    <path
+-        android:fillColor="@android:color/white"
+-        android:strokeWidth="1"
+-        android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34c-0.39,-0.39 -1.02,-0.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z" />
+-</vector>
+\ No newline at end of file
+diff --git a/app/src/main/res/xml/pref_duo.xml b/app/src/main/res/xml/pref_duo.xml
+index 8462989..98bf975 100644
+--- a/app/src/main/res/xml/pref_duo.xml
++++ b/app/src/main/res/xml/pref_duo.xml
+@@ -18,21 +18,6 @@
+         />
+     </PreferenceCategory>
+ 
+-    <PreferenceCategory android:title="Pen Charging" android:key="key_duo_pen_charging_category">
+-        <SwitchPreference
+-            android:defaultValue="false"
+-            android:key="wireless_pen_charging"
+-            android:title="Enable Surface Slim Pen Wireless Charging"
+-            android:summary="Allows pen charging when pen case is attached (drains more battery)."
+-        />
+-        <SwitchPreference
+-            android:defaultValue="false"
+-            android:key="charge_pen_while_device_is_charging"
+-            android:title="Charge Pen only when device is plugged in"
+-            android:summary="Only charges the pen when the device is plugged in. Overrides the previous option."
+-        />
+-    </PreferenceCategory>
+-
+     <PreferenceCategory android:title="Peek Mode">
+         <SwitchPreference
+             android:defaultValue="true"
+-- 
+2.56.1
+

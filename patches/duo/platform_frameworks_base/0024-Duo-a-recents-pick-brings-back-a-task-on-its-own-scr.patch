@@ -1,0 +1,69 @@
+From db153dd19efd052de82fd89ecad4a2aab01d7e85 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Wed, 2 Dec 2026 22:06:46 +0000
+Subject: [PATCH 24/26] Duo: a recents pick brings back a task on its own
+ screen
+
+A task picked in recents that a Home action had minimized stayed hidden,
+and the recents launch options moved it from its screen to the spanned
+area. Keep a task that sits on a panel there and clear the minimized flag.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Idf78b5b00c94b081f348e8ee45f9742a7d9275d1
+---
+ .../server/wm/ActivityTaskSupervisor.java     |  7 ++++++-
+ .../wm/DuoDisplayAreaPolicyProvider.java      | 19 +++++++++++++++++++
+ 2 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+index 50d1cce8c4ac..adfc85132baf 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+@@ -2992,8 +2992,13 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+             boolean shouldStartActivity = false;
+             mService.deferWindowLayout();
+             try {
++                // Duo: a task that already sits on one screen stays there; the recents launch options would move
++                // it to the spanned area.
++                final Task duoPanelTask = DuoDisplayAreaPolicyProvider.attachedPanelTask(mRootWindowContainer, taskId);
+                 task = mRootWindowContainer.anyTaskForId(taskId,
+-                        MATCH_ATTACHED_TASK_OR_RECENT_TASKS_AND_RESTORE, activityOptions, ON_TOP);
++                        MATCH_ATTACHED_TASK_OR_RECENT_TASKS_AND_RESTORE,
++                        duoPanelTask != null ? null : activityOptions, ON_TOP);
++                DuoDisplayAreaPolicyProvider.unminimizeForRecents(task);
+                 if (task == null) {
+                     mWindowManager.executeAppTransition();
+                     throw new IllegalArgumentException(
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 8b6c078198c2..eb9bc8a17038 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -249,6 +249,25 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         return target;
+     }
+ 
++    /** The attached task with this id if it is in one of the panel task areas, else null. */
++    @Nullable
++    static Task attachedPanelTask(RootWindowContainer root, int taskId) {
++        if (!sActive) return null;
++        final Task t = root.anyTaskForId(taskId, RootWindowContainer.MATCH_ATTACHED_TASK_ONLY);
++        final TaskDisplayArea area = t == null ? null : t.getDisplayArea();
++        if (area == null) return null;
++        return area.mFeatureId == FEATURE_PANEL_0_TASKS || area.mFeatureId == FEATURE_PANEL_1_TASKS ? t : null;
++    }
++
++    /** A task picked in recents comes back even if a Home action minimized it. */
++    static void unminimizeForRecents(@Nullable Task task) {
++        if (!sActive || task == null) return;
++        final Task root = task.getRootTask();
++        if (root != null && root.isForceHidden()) {
++            root.setForceHidden(Task.FLAG_FORCE_HIDDEN_FOR_TASK_ORG, false /* set */);
++        }
++    }
++
+     private static int distance(Rect r, int x, int y) {
+         final int dx = Math.max(Math.max(r.left - x, 0), x - r.right);
+         final int dy = Math.max(Math.max(r.top - y, 0), y - r.bottom);
+-- 
+2.56.1
+

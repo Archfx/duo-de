@@ -1,0 +1,39 @@
+From f6afc615c90e9b1934b6bedabfa2f744c5108082 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sat, 5 Dec 2026 22:48:37 +0000
+Subject: [PATCH] Duo: a closed app can not lock the keyboard out
+
+The two panel rule that keeps the IME off the other screen ruled out every
+window outside the display area of the IME input target. When that target was
+removed (an app closed while typing) it is in no display area at all, so every
+window was ruled out: the IME service then refused every client
+(hasInputMethodClientFocus) and the input target was never replaced, so no
+keyboard and no stylus handwriting until a reboot. Apply the rule only while
+the input target is attached and shown, and never to the focused window.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Iddc9dead7e6b1c7de2dc84fa7208e97315d3ae9e
+---
+ services/core/java/com/android/server/wm/WindowState.java | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/WindowState.java b/services/core/java/com/android/server/wm/WindowState.java
+index 844c6cf2b893..97a011da0538 100644
+--- a/services/core/java/com/android/server/wm/WindowState.java
++++ b/services/core/java/com/android/server/wm/WindowState.java
+@@ -2582,7 +2582,12 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
+         if (DuoDisplayAreaPolicyProvider.isActive() && mDisplayContent != null) {
+             final InputTarget imeInput = mDisplayContent.getImeInputTarget();
+             final WindowState imeInputWindow = imeInput != null ? imeInput.getWindowState() : null;
++            // Only while that window is still there and shown, and never for the focused window: a target that was
++            // removed (an app closed while typing) is in no display area at all, which would rule out every window, and
++            // the IME service then refuses every client, so the keyboard could never show again until a reboot.
+             if (imeInputWindow != null && imeInputWindow != this
++                    && imeInputWindow.isAttached() && imeInputWindow.isVisibleRequested()
++                    && this != mDisplayContent.mCurrentFocus
+                     && imeInputWindow.getRootDisplayArea() != getRootDisplayArea()) {
+                 return false;
+             }
+-- 
+2.56.1
+

@@ -1,0 +1,54 @@
+From 2f562c0d900d34fcccffa661e7b59d5a3577188e Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 24 Nov 2026 15:56:09 +0000
+Subject: [PATCH 18/26] Duo: show the keyboard on the screen of the app it
+ types into
+
+The panel display area groups had no IME placeholder, so the IME container
+stayed in the root and the keyboard was laid out over the whole display: for an
+app on one screen it ran under the app on the other screen. Give each panel an
+IME placeholder; the platform then moves the IME container into the panel of the
+IME target, and the keyboard takes that panel's bounds and configuration. An
+app spanned over both screens keeps the full width keyboard.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Iba72c729fa72b8f5f97ef3fa301ea2ab9cf7b937
+---
+ .../server/wm/DuoDisplayAreaPolicyProvider.java     | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index e2e08898038d..1d31b2b6695c 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -16,7 +16,10 @@
+ 
+ package com.android.server.wm;
+ 
++import static android.view.WindowManager.LayoutParams.TYPE_INPUT_METHOD;
++import static android.view.WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG;
+ import static android.window.DisplayAreaOrganizer.FEATURE_DEFAULT_TASK_CONTAINER;
++import static android.window.DisplayAreaOrganizer.FEATURE_IME_PLACEHOLDER;
+ import static android.window.DisplayAreaOrganizer.FEATURE_VENDOR_FIRST;
+ 
+ import android.annotation.Nullable;
+@@ -276,7 +279,15 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         // A panel never hosts home; the spanned home stays in the default task container.
+         tdas.add(new TaskDisplayArea(wmService, "Panel" + index + "Tasks", tasksFeature,
+                 false /* createdByOrganizer */, false /* canHostHomeTask */));
+-        return new HierarchyBuilder(group).setTaskDisplayAreas(tdas);
++        // The IME follows the app it types into: with a place for it in each panel, the platform moves the IME container
++        // into the panel of its target (RootDisplayArea#placeImeContainer), so the keyboard gets that panel's bounds and
++        // configuration and shows on that screen only; an app spanned over both (in the root) keeps a full width IME.
++        return new HierarchyBuilder(group)
++                .addFeature(new DisplayAreaPolicyBuilder.Feature.Builder(wmService.mPolicy,
++                        "Panel" + index + "ImePlaceholder", FEATURE_IME_PLACEHOLDER)
++                        .and(TYPE_INPUT_METHOD, TYPE_INPUT_METHOD_DIALOG)
++                        .build())
++                .setTaskDisplayAreas(tdas);
+     }
+ 
+     /**
+-- 
+2.56.1
+

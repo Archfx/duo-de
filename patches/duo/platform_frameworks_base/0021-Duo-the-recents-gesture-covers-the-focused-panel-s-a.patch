@@ -1,0 +1,106 @@
+From 97a8926ceaf87fc3e8b6fbd0bbfdff71e80417b6 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 24 Nov 2026 17:50:23 +0000
+Subject: [PATCH 21/26] Duo: the recents gesture covers the focused panel's
+ apps transiently
+
+Skipping the minimize for the transient home launch left the recents transition
+without changes: the transient launch only looks for the tasks it covers in its
+own (spanned) task area, so the app on the panel was not part of it and the
+transition was consumed at once, which cancelled every gesture. Add the visible
+tasks of the focused panel as transient-hide tasks of the gesture instead. When
+the gesture finishes at home the shell moves home to top outside the collecting
+transition, which still minimizes the panel as a Home action.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ia61397ce68b078dc0f674fd80155404a89ecf72c
+---
+ .../wm/DuoDisplayAreaPolicyProvider.java      | 14 ++++++++++++
+ .../android/server/wm/TaskDisplayArea.java    | 11 +++++++---
+ .../com/android/server/wm/Transition.java     | 22 +++++++++++++++++++
+ 3 files changed, 44 insertions(+), 3 deletions(-)
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 5e7d6e62d56a..7ecf505faf0a 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -130,6 +130,20 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         }
+     }
+ 
++    /**
++     * The recents gesture started on a panel: the visible tasks of the focused panel are what the transiently launched
++     * home covers, so they join the gesture's transition as transient-hide tasks (animated by recents, restored if the
++     * gesture goes back to the app).
++     */
++    static void transientHideFocusedPanel(DisplayContent display) {
++        if (display == null) return;
++        final Task focused = display.getFocusedRootTask();
++        if (focused == null || !(focused.getRootDisplayArea() instanceof PanelGroup)) return;
++        final Transition transition = display.mTransitionController.getCollectingTransition();
++        if (transition == null) return;
++        transition.addDuoTransientHide(focused.getDisplayArea());
++    }
++
+     static void minimizeFocusedPanel(DisplayContent display) {
+         if (display == null || sFocusChange || sTransientStart) return;
+         final Task focused = display.getFocusedRootTask();
+diff --git a/services/core/java/com/android/server/wm/TaskDisplayArea.java b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+index 5bf49711a66e..0ff34d47e324 100644
+--- a/services/core/java/com/android/server/wm/TaskDisplayArea.java
++++ b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+@@ -367,10 +367,15 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
+         if (mDuoPanelsActive && moveToTop && child.isActivityTypeHome()) {
+             // Duo two panel policy: Home does not cover the panels, it reveals itself on the focused panel only.
+             includingParents = false;
+-            // A transient launch of home (the recents gesture, when home is brought forward behind the app being
+-            // pulled up) is not a Home action: the panel keeps its apps or the gesture loses the app it is animating.
++            // The start of the recents gesture launches home transiently behind the app being pulled up: that is not a
++            // Home action. The focused panel keeps its apps, which become the transient-hide tasks of the gesture
++            // (the platform only looks for them in home's own task area). When the gesture then finishes at home the
++            // shell moves home to top again, outside of the collecting transition, and that minimizes the panel.
+             final ActivityRecord homeTop = child.getTopMostActivity();
+-            if (homeTop == null || !mTransitionController.isTransientLaunch(homeTop)) {
++            if (DuoDisplayAreaPolicyProvider.sTransientStart
++                    || (homeTop != null && mTransitionController.isTransientCollect(homeTop))) {
++                DuoDisplayAreaPolicyProvider.transientHideFocusedPanel(mDisplayContent);
++            } else {
+                 DuoDisplayAreaPolicyProvider.minimizeFocusedPanel(mDisplayContent);
+             }
+         }
+diff --git a/services/core/java/com/android/server/wm/Transition.java b/services/core/java/com/android/server/wm/Transition.java
+index ff3cd9989bb0..ecec9d0fa618 100644
+--- a/services/core/java/com/android/server/wm/Transition.java
++++ b/services/core/java/com/android/server/wm/Transition.java
+@@ -493,6 +493,28 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+         }
+     }
+ 
++    /**
++     * Duo two panel policy: the visible tasks of a panel task area are covered by the transient launch too (the transient
++     * launch's own task area is the spanned one, so {@link #setTransientLaunch} does not find them).
++     */
++    void addDuoTransientHide(@NonNull WindowContainer<?> parent) {
++        if (mTransientHideTasks == null) mTransientHideTasks = new ArrayList<>();
++        parent.forAllTasks(t -> {
++            if (t.isVisibleRequested() && !t.isAlwaysOnTop()) {
++                if (t.isRootTask() && !mTransientHideTasks.contains(t)) {
++                    mTransientHideTasks.add(t);
++                }
++                if (t.isLeafTask()) {
++                    collect(t);
++                }
++            }
++            return t.isRootTask() && t.fillsParent();
++        });
++        for (int i = mChanges.size() - 1; i >= 0; --i) {
++            updateTransientFlags(mChanges.valueAt(i));
++        }
++    }
++
+     /** @return whether `wc` is a descendent of a transient-hide window. */
+     boolean isInTransientHide(@NonNull WindowContainer wc) {
+         if (mTransientHideTasks == null) return false;
+-- 
+2.56.1
+

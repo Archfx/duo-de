@@ -1,0 +1,87 @@
+From e6e4822db3c8dc948c4d4f9a8b1ed0d22fe5f0b6 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 24 Nov 2026 16:55:40 +0000
+Subject: [PATCH 19/26] Duo: the recents gesture does not minimize the focused
+ panel
+
+The recents gesture launches home transiently behind the app being pulled up.
+The two panel policy took that home start for a Home action and minimized every
+task of the focused panel, so the gesture lost the app it was animating, the
+next task of the panel came to front and recents never showed. Skip the
+minimize for transient launches of home.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: If6c4cdb25be852d6188636b4c8e584c74b83cf31
+---
+ .../core/java/com/android/server/wm/ActivityStarter.java  | 3 +++
+ .../android/server/wm/DuoDisplayAreaPolicyProvider.java   | 8 +++++++-
+ .../core/java/com/android/server/wm/TaskDisplayArea.java  | 7 ++++++-
+ 3 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/services/core/java/com/android/server/wm/ActivityStarter.java b/services/core/java/com/android/server/wm/ActivityStarter.java
+index 21638a31a629..dbdec79e3448 100644
+--- a/services/core/java/com/android/server/wm/ActivityStarter.java
++++ b/services/core/java/com/android/server/wm/ActivityStarter.java
+@@ -1711,12 +1711,15 @@ class ActivityStarter {
+             r.mTransitionController.collect(r);
+             try {
+                 Trace.traceBegin(Trace.TRACE_TAG_WINDOW_MANAGER, "startActivityInner");
++                // Duo two panel policy: a transient (recents) launch of home is not a Home action
++                DuoDisplayAreaPolicyProvider.sTransientStart = options != null && options.getTransientLaunch();
+                 result = startActivityInner(r, sourceRecord, voiceSession, voiceInteractor,
+                         startFlags, options, inTask, inTaskFragment, balVerdict,
+                         intentGrants, realCallingUid);
+             } catch (Exception ex) {
+                 Slog.e(TAG, "Exception on startActivityInner", ex);
+             } finally {
++                DuoDisplayAreaPolicyProvider.sTransientStart = false;
+                 Trace.traceEnd(Trace.TRACE_TAG_WINDOW_MANAGER);
+                 startedActivityRootTask = handleStartResult(r, options, result, isIndependentLaunch,
+                         remoteTransition, transition);
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 1d31b2b6695c..5e7d6e62d56a 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -109,6 +109,12 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+     /** True while a touch (or setFocusedTask) is only moving focus to a window, which is not a Home action. */
+     private static boolean sFocusChange;
+ 
++    /**
++     * True while the activity starter runs a transient launch (the recents gesture starts home behind the app it is
++     * pulled from). That is not a Home action, so it must not minimize the focused panel. Set under the global lock.
++     */
++    static boolean sTransientStart;
++
+     /**
+      * Moves the activity's task to top because it got focus (a touch on its window). If that task is home it must not
+      * minimize the focused panel: tapping the home window on an empty panel is not pressing Home. Runs under the
+@@ -125,7 +131,7 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+     }
+ 
+     static void minimizeFocusedPanel(DisplayContent display) {
+-        if (display == null || sFocusChange) return;
++        if (display == null || sFocusChange || sTransientStart) return;
+         final Task focused = display.getFocusedRootTask();
+         if (focused == null || !(focused.getRootDisplayArea() instanceof PanelGroup)) return;
+         final TaskDisplayArea panelTasks = focused.getDisplayArea();
+diff --git a/services/core/java/com/android/server/wm/TaskDisplayArea.java b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+index 3167d39aa731..5bf49711a66e 100644
+--- a/services/core/java/com/android/server/wm/TaskDisplayArea.java
++++ b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+@@ -367,7 +367,12 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
+         if (mDuoPanelsActive && moveToTop && child.isActivityTypeHome()) {
+             // Duo two panel policy: Home does not cover the panels, it reveals itself on the focused panel only.
+             includingParents = false;
+-            DuoDisplayAreaPolicyProvider.minimizeFocusedPanel(mDisplayContent);
++            // A transient launch of home (the recents gesture, when home is brought forward behind the app being
++            // pulled up) is not a Home action: the panel keeps its apps or the gesture loses the app it is animating.
++            final ActivityRecord homeTop = child.getTopMostActivity();
++            if (homeTop == null || !mTransitionController.isTransientLaunch(homeTop)) {
++                DuoDisplayAreaPolicyProvider.minimizeFocusedPanel(mDisplayContent);
++            }
+         }
+         if (moveToTop && child.isForceHidden()
+                 && getRootDisplayArea() instanceof DuoDisplayAreaPolicyProvider.PanelGroup) {
+-- 
+2.56.1
+

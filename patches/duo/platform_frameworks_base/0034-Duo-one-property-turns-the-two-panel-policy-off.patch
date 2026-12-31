@@ -1,0 +1,41 @@
+From bee7053e2541a4a0ab0da8674d0acba71b791a8c Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 20 Dec 2026 16:43:32 +0000
+Subject: [PATCH 34/34] Duo: one property turns the two panel policy off
+
+Treble Settings has a switch for it now, which sets persist.sys.phh.duo.panels.
+persist.debug.phh.duo.panels overrode that, so it is gone.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/java/com/android/internal/policy/DuoPanelPolicy.java | 7 +++----
+ 1 file changed, 3 insertions(+), 4 deletions(-)
+
+diff --git a/core/java/com/android/internal/policy/DuoPanelPolicy.java b/core/java/com/android/internal/policy/DuoPanelPolicy.java
+index acae6450a973..ff547b6c45f4 100644
+--- a/core/java/com/android/internal/policy/DuoPanelPolicy.java
++++ b/core/java/com/android/internal/policy/DuoPanelPolicy.java
+@@ -21,8 +21,8 @@ import android.os.SystemProperties;
+ 
+ /**
+  * Whether each Surface Duo panel is its own task area, so an app opens on one panel and only covers both when the
+- * user spans it. On by default; {@code setprop persist.debug.phh.duo.panels 0} (or persist.sys.phh.duo.panels) and a
+- * reboot turn it off. One switch for the window manager, the shell and the launcher, which must agree.
++ * user spans it. On by default; the switch in Treble Settings sets persist.sys.phh.duo.panels, read after a reboot.
++ * One switch for the window manager, the shell and the launcher, which must agree.
+  *
+  * @hide
+  */
+@@ -31,8 +31,7 @@ public final class DuoPanelPolicy {
+ 
+     // Read once per process, like the display area policy, so a change never applies to only half of the system.
+     private static final boolean ENABLED = DuoPanelGeometry.forDevice(Build.DEVICE) != null
+-            && SystemProperties.getBoolean("persist.debug.phh.duo.panels",
+-                    SystemProperties.getBoolean("persist.sys.phh.duo.panels", true));
++            && SystemProperties.getBoolean("persist.sys.phh.duo.panels", true);
+ 
+     public static boolean isEnabled() {
+         return ENABLED;
+-- 
+2.56.1
+

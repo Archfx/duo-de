@@ -1,0 +1,65 @@
+From 9ee61bed3cec1ee0ce5faf4d3bdefeb6711f6e95 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 20 Dec 2026 16:43:46 +0000
+Subject: [PATCH] Duo: a switch to open apps on one screen
+
+Sets persist.sys.phh.duo.panels, on by default, so turning the two panel policy
+off no longer needs adb.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ app/src/main/java/me/phh/treble/app/Duo.kt         | 5 +++++
+ app/src/main/java/me/phh/treble/app/DuoSettings.kt | 1 +
+ app/src/main/res/xml/pref_duo.xml                  | 8 ++++++++
+ 3 files changed, 14 insertions(+)
+
+diff --git a/app/src/main/java/me/phh/treble/app/Duo.kt b/app/src/main/java/me/phh/treble/app/Duo.kt
+index aceb07e..f6509c6 100644
+--- a/app/src/main/java/me/phh/treble/app/Duo.kt
++++ b/app/src/main/java/me/phh/treble/app/Duo.kt
+@@ -14,6 +14,11 @@ object Duo: EntryStartup {
+                 Misc.safeSetprop("persist.sys.phh.duo.disable_hinge", value)
+             }
+ 
++            DuoSettings.singleScreenApps -> {
++                val value = if(sp.getBoolean(key, true)) "1" else "0"
++                Misc.safeSetprop("persist.sys.phh.duo.panels", value)
++            }
++
+             DuoSettings.lockSingleScreenPosture -> {          
+                 /*
+                     Set as string of one of three variables, convert in posture service to int. 
+diff --git a/app/src/main/java/me/phh/treble/app/DuoSettings.kt b/app/src/main/java/me/phh/treble/app/DuoSettings.kt
+index 8d0c129..30d6b3a 100644
+--- a/app/src/main/java/me/phh/treble/app/DuoSettings.kt
++++ b/app/src/main/java/me/phh/treble/app/DuoSettings.kt
+@@ -6,6 +6,7 @@ import android.os.SystemProperties
+ 
+ object DuoSettings : Settings {
+     val disableHingeGap = "key_disable_hinge_gap"
++    val singleScreenApps = "key_duo_single_screen_apps"
+     val lockSingleScreenPosture = "key_duo_posture_lock"
+     val peekModeEnabled = "key_duo_show_peek_overlay"
+     val peekModeHingeClockPosition = "key_duo_hinge_clock_peek_location"
+diff --git a/app/src/main/res/xml/pref_duo.xml b/app/src/main/res/xml/pref_duo.xml
+index 98bf975..ba592c6 100644
+--- a/app/src/main/res/xml/pref_duo.xml
++++ b/app/src/main/res/xml/pref_duo.xml
+@@ -8,6 +8,14 @@
+         android:summary="Disable the hinge gap for Surface Duo. Requires a reboot" />
+     </PreferenceCategory>
+ 
++    <PreferenceCategory android:title="Two screens">
++        <SwitchPreference
++            android:defaultValue="true"
++            android:key="key_duo_single_screen_apps"
++            android:title="Open apps on one screen"
++            android:summary="An app opens on the screen it was launched from; drag its top handle to span both. Requires a reboot" />
++    </PreferenceCategory>
++
+     <PreferenceCategory android:title="Posture">
+         <ListPreference
+             android:defaultValue="dynamic"
+-- 
+2.56.1
+

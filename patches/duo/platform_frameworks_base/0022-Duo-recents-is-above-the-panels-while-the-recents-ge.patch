@@ -1,0 +1,38 @@
+From f65e739349a097e3296fb43125863fbb162b15d6 Mon Sep 17 00:00:00 2001
+From: Michael Kostersitz <mkostersitz@mac.com>
+Date: Tue, 24 Nov 2026 18:38:26 +0000
+Subject: [PATCH 22/26] Duo: recents is above the panels while the recents
+ gesture runs
+
+The home / spanned task area is kept under the panels unless it shows something
+other than home. During the recents gesture it shows recents, but the panel the
+gesture started on stayed above it, so a tap on a recents card went to the app
+under it. Keep the area above the panels while home is a transient launch.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ie90823d8678998a6bb70a487e82789d5cefa1a3f
+---
+ .../android/server/wm/DuoDisplayAreaPolicyProvider.java    | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 7ecf505faf0a..1fc084601bb0 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -280,6 +280,13 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+             if (!t.isActivityTypeHome() && t.isVisible()) needsTop[0] = true;
+             return needsTop[0];
+         });
++        if (!needsTop[0]) {
++            // While the recents gesture runs (home launched transiently) recents, and the input consumer that takes the
++            // touches meant for it, must be above the panel apps it covers; afterwards the normal order applies again.
++            final Task homeTask = home.getRootHomeTask();
++            final ActivityRecord homeTop = homeTask != null ? homeTask.getTopMostActivity() : null;
++            needsTop[0] = homeTop != null && display.mTransitionController.isTransientLaunch(homeTop);
++        }
+         final int homeIndex = parent.mChildren.indexOf(home);
+         final int index0 = parent.mChildren.indexOf(group0);
+         final int index1 = parent.mChildren.indexOf(group1);
+-- 
+2.56.1
+

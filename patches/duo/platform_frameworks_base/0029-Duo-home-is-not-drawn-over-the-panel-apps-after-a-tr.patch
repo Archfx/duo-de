@@ -1,0 +1,76 @@
+From 44cabd465ad99e1d4d0e1bf58b4ae64691ba0072 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sat, 5 Dec 2026 23:09:43 +0000
+Subject: [PATCH] Duo: home is not drawn over the panel apps after a transition
+
+At the end of a transition the shell sets the layers of the task areas it
+animated from the order they had when it started. With a third party home the
+recents gesture keeps the home area above the panels while it runs, so after
+the gesture went home on one screen home stayed drawn over the app on the
+other screen, although the window hierarchy had the panels on top again
+(assignLayer skips layers it believes are already set). Write the layers of the
+home area and the panels again when a transition finishes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I183195fd8fabe6ed4bb5cdcbc4a73f58a1763038
+---
+ .../wm/DuoDisplayAreaPolicyProvider.java      | 23 +++++++++++++++++++
+ .../com/android/server/wm/Transition.java     |  1 +
+ 2 files changed, 24 insertions(+)
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index d379887bbe7a..47a5011084f2 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -30,6 +30,7 @@ import android.graphics.Rect;
+ import android.os.Build;
+ import android.os.SystemProperties;
+ import android.util.Slog;
++import android.view.SurfaceControl;
+ 
+ import com.android.internal.policy.DuoPanelGeometry;
+ import com.android.server.wm.DisplayAreaPolicyBuilder.HierarchyBuilder;
+@@ -344,6 +345,28 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         }
+     }
+ 
++    /**
++     * At the end of a transition the shell has set the layers of the task areas it animated from the order they had
++     * when it started (with recents or a third party home, the home area above the panels), after the panels moved
++     * back on top. assignLayer skips layers it thinks it already set, so write the order of the home area and the two
++     * panels again, or home stays drawn over the panel apps.
++     */
++    static void reassertLayers(DisplayContent display) {
++        if (!sActive || display == null || !display.isDefaultDisplay) return;
++        updateOrder(display);
++        final TaskDisplayArea home = display.getDefaultTaskDisplayArea();
++        final WindowContainer parent = home == null ? null : home.getParent();
++        if (parent == null) return;
++        final SurfaceControl.Transaction t = parent.getSyncTransaction();
++        for (int i = 0; i < parent.mChildren.size(); i++) {
++            final WindowContainer wc = (WindowContainer) parent.mChildren.get(i);
++            if ((wc == home || wc instanceof PanelGroup) && wc.getSurfaceControl() != null) {
++                t.setLayer(wc.getSurfaceControl(), i);
++            }
++        }
++        parent.scheduleAnimation();
++    }
++
+     private static HierarchyBuilder panel(WindowManagerService wmService, DuoPanelGeometry.Spec spec,
+             int index, int groupFeature, int tasksFeature) {
+         final DisplayAreaGroup group = new PanelGroup(wmService, "Panel" + index, groupFeature, spec, index);
+diff --git a/services/core/java/com/android/server/wm/Transition.java b/services/core/java/com/android/server/wm/Transition.java
+index 44d263dad9fc..a184154f5ece 100644
+--- a/services/core/java/com/android/server/wm/Transition.java
++++ b/services/core/java/com/android/server/wm/Transition.java
+@@ -1716,6 +1716,7 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+                 asyncRotationController.onTransitionFinished();
+             }
+             dc.onTransitionFinished();
++            DuoDisplayAreaPolicyProvider.reassertLayers(dc);
+             if (hasParticipatedDisplay) {
+                 final ChangeInfo changeInfo = mChanges.get(dc);
+                 if (changeInfo != null
+-- 
+2.56.1
+
