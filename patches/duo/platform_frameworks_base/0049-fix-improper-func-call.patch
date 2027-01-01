@@ -1,0 +1,31 @@
+From d79f4433506dfa0d3a12dd9250894a5cc33fd412 Mon Sep 17 00:00:00 2001
+From: ethan <ethangoh98@gmail.com>
+Date: Sat, 02 January 2027 05:14:00 +1100
+Subject: [PATCH] Duo: fix improper function call in DuoDisplayAreaPolicyProvider
+
+Use DuoPanelPolicy instead of panelsEnabled.
+Lambda function cast was not working so added explicit type for the lambda function.
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 5200cf783857..9b2bce8e9f7d 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -93,7 +93,7 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+             RootDisplayArea root, DisplayArea.Tokens imeContainer) {
+         final DuoPanelGeometry.Spec spec = DuoPanelGeometry.forDevice(Build.DEVICE);
+         if (spec == null || !content.isDefaultDisplay
+-                || !panelsEnabled()) {
++                || !DuoPanelPolicy.isEnabled()) {
+             return new DisplayAreaPolicy.DefaultProvider().instantiate(
+                     wmService, content, root, imeContainer);
+         }
+@@ -509,7 +509,8 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         // Do not alter a single-panel posture, a display with multiple visible apps, or a task
+         // already spanning the display.
+         final List<Task> visibleApps = new ArrayList<>();
+-        dc.forAllTaskDisplayAreas(tda -> tda.forAllRootTasks((Consumer<Task>) task -> {
++        dc.forAllTaskDisplayAreas((Consumer<TaskDisplayArea>) tda ->
++                tda.forAllRootTasks((Consumer<Task>) task -> {
+             if (task.isActivityTypeStandard() && !task.inPinnedWindowingMode()
+                     && task.isVisibleRequested()) {
+                 visibleApps.add(task);
