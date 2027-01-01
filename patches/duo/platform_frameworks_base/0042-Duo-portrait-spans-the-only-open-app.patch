@@ -1,0 +1,105 @@
+From 96f0ea4a1d37a8ae3fbdf4f23afd3dbc673deaa3 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 6 Dec 2026 00:10:08 +0000
+Subject: [PATCH] Duo: portrait spans the only open app, landscape puts it back
+
+Turning the device so the panels are stacked (display portrait) spans the only app open on a panel over both
+screens; turning it back to landscape returns it to the panel it came from, unless it was moved meanwhile
+or went fullscreen (a video or game hiding the status bar), which stays spanned.
+Only when exactly one standard app is visible and nothing is spanned already, and not in a single panel posture.
+Hooked in DisplayContent#applyRotation, inside the rotation transition, so the app gets one configuration change.
+
+diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
+index a9e1868e71b9..0cda1fc3770e 100644
+--- a/services/core/java/com/android/server/wm/DisplayContent.java
++++ b/services/core/java/com/android/server/wm/DisplayContent.java
+@@ -2332,6 +2332,8 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+         scheduleAnimation();
+ 
+         mWmService.mRotationWatcherController.dispatchDisplayRotationChange(mDisplayId, rotation);
++        // Duo: portrait stacks the panels, so span the only open panel app across both screens.
++        DuoDisplayAreaPolicyProvider.onRotationChanged(this, oldRotation, rotation);
+     }
+ 
+     void setFixedTransformHint(Transaction t, SurfaceControl sc, int rotation) {
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index c992082019f3..b30561bc182d 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -30,6 +30,7 @@ import android.graphics.Rect;
+ import android.os.Build;
+ import android.os.SystemProperties;
+ import android.util.Slog;
++import android.view.WindowInsets;
+ 
+ import com.android.internal.policy.DuoPanelGeometry;
+ import com.android.server.wm.DisplayAreaPolicyBuilder.HierarchyBuilder;
+@@ -452,6 +453,68 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         return true;
+     }
+ 
++    /** The task automatically spanned on portrait rotation, and the panel it came from. */
++    private static Task sAutoSpanned;
++    private static TaskDisplayArea sAutoSpannedFrom;
++
++    /**
++     * Portrait shows the only visible panel app across both panels. On returning to landscape,
++     * restore it to its original panel unless it has entered immersive fullscreen in the meantime.
++     * Called after the display metrics have been updated for the new rotation.
++     */
++    static void onRotationChanged(DisplayContent dc, int oldRotation, int rotation) {
++        if (!sActive || dc == null || !dc.isDefaultDisplay || ((oldRotation ^ rotation) & 1) == 0) {
++            return;
++        }
++        final DuoPanelGeometry.Spec spec = DuoPanelGeometry.forDevice(Build.DEVICE);
++        final int width = dc.getDisplayInfo().logicalWidth;
++        final int height = dc.getDisplayInfo().logicalHeight;
++        final int mode = DuoPanelGeometry.mode(spec, width, height);
++        if (mode != DuoPanelGeometry.MODE_SPANNED && mode != DuoPanelGeometry.MODE_GAPLESS) {
++            return;
++        }
++
++        final TaskDisplayArea spanned = dc.getDefaultTaskDisplayArea();
++        if (height < width) {
++            final Task task = sAutoSpanned;
++            final TaskDisplayArea source = sAutoSpannedFrom;
++            sAutoSpanned = null;
++            sAutoSpannedFrom = null;
++            if (task != null && task.isAttached() && task.getDisplayArea() == spanned
++                    && source != null && source.isAttached() && !isFullscreen(task)) {
++                moveRootTaskToArea(task, source.mFeatureId);
++            }
++            return;
++        }
++
++        // Do not alter a single-panel posture, a display with multiple visible apps, or a task
++        // already spanning the display.
++        final List<Task> visibleApps = new ArrayList<>();
++        dc.forAllTaskDisplayAreas(tda -> tda.forAllRootTasks((Consumer<Task>) task -> {
++            if (task.isActivityTypeStandard() && !task.inPinnedWindowingMode()
++                    && task.isVisibleRequested()) {
++                visibleApps.add(task);
++            }
++        }));
++        if (visibleApps.size() != 1 || visibleApps.get(0).getDisplayArea() == spanned) {
++            return;
++        }
++        final Task task = visibleApps.get(0);
++        final TaskDisplayArea source = task.getDisplayArea();
++        if (!isPanel(source)) return;
++        sAutoSpanned = task;
++        sAutoSpannedFrom = source;
++        moveRootTaskToArea(task, FEATURE_DEFAULT_TASK_CONTAINER);
++    }
++
++    /** True if the task's top activity has requested that status bars be hidden. */
++    private static boolean isFullscreen(Task task) {
++        final ActivityRecord top = task.getTopVisibleActivity();
++        final WindowState mainWindow = top != null ? top.findMainWindow() : null;
++        return mainWindow != null
++                && !mainWindow.isRequestedVisible(WindowInsets.Type.statusBars());
++    }
++
+     /**
+      * The panel a launch should go to, from where the user tapped. A launcher passes the on-screen rectangle of the
+      * tapped icon as the intent's source bounds; the panel containing it gets the new task, so an icon on the left

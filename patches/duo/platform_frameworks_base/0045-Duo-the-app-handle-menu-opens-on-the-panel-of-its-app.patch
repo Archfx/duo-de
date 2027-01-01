@@ -1,0 +1,69 @@
+From 2a94bb39cef53ee1af1de0a4fb9358b8a3e51f8e Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 20 Dec 2026 15:53:55 +0000
+Subject: [PATCH] Duo: the app handle menu opens on the panel of its app
+
+The menu position left out where a fullscreen task starts, so for an app on the
+second panel the menu opened on the first one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../common/DesktopMenuPositionUtility.kt      |  7 +++++-
+ .../common/DesktopMenuPositionUtilityTest.kt  | 23 +++++++++++++++++++
+ 2 files changed, 29 insertions(+), 1 deletion(-)
+
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/DesktopMenuPositionUtility.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/DesktopMenuPositionUtility.kt
+index e77e581836e5..3dee0ce0daf6 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/DesktopMenuPositionUtility.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/DesktopMenuPositionUtility.kt
+@@ -44,7 +44,12 @@ fun calculateMenuPosition(
+     }
+     val nonFreeformPosition = Point(captionX + (captionWidth / 2) - (menuWidth / 2), captionY)
+     if (taskInfo.isFullscreen) {
+-        return Point(nonFreeformPosition.x, nonFreeformPosition.y + marginTop)
++        // Duo: an app on the second panel does not start at the display's origin.
++        val taskBounds = taskInfo.configuration.windowConfiguration.bounds
++        return Point(
++            /* x= */ taskBounds.left + nonFreeformPosition.x,
++            /* y= */ taskBounds.top + nonFreeformPosition.y + marginTop,
++        )
+     }
+     // Only the splitscreen case left.
+     val splitPosition = splitScreenController.getSplitPosition(taskInfo.taskId)
+diff --git a/libs/WindowManager/Shell/tests/unittest/src/com/android/wm/shell/windowdecor/common/DesktopMenuPositionUtilityTest.kt b/libs/WindowManager/Shell/tests/unittest/src/com/android/wm/shell/windowdecor/common/DesktopMenuPositionUtilityTest.kt
+index e7e8601b1a28..3befb4bf1663 100644
+--- a/libs/WindowManager/Shell/tests/unittest/src/com/android/wm/shell/windowdecor/common/DesktopMenuPositionUtilityTest.kt
++++ b/libs/WindowManager/Shell/tests/unittest/src/com/android/wm/shell/windowdecor/common/DesktopMenuPositionUtilityTest.kt
+@@ -65,6 +65,29 @@ class DesktopMenuPositionUtilityTest : ShellTestCase() {
+         assertEquals(CAPTION_Y + MARGIN_TOP, result.y)
+     }
+ 
++    @Test
++    fun testFullscreenOnSecondPanelPositionCalculation() {
++        // Duo 2: the second panel starts at x=1344, the menu opens under the handle in its middle.
++        val task =
++            TestRunningTaskInfoBuilder()
++                .setWindowingMode(WINDOWING_MODE_FULLSCREEN)
++                .setBounds(Rect(1344, 0, 2688, 1892))
++                .build()
++        val result =
++            calculateMenuPosition(
++                splitScreenController = mockSplitScreenController,
++                taskInfo = task,
++                MARGIN_TOP,
++                captionX = 472,
++                captionY = 0,
++                captionWidth = 400,
++                menuWidth = 540,
++                isRtl = false,
++            )
++        assertEquals(1344 + 1344 / 2, result.x + 540 / 2)
++        assertEquals(MARGIN_TOP, result.y)
++    }
++
+     @Test
+     fun testSplitLeftPositionCalculation() {
+         val task = setupTaskInfo(WINDOWING_MODE_MULTI_WINDOW)
+-- 
+2.56.1
+

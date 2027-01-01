@@ -1,0 +1,38 @@
+From f782966165ef0292db7596084c61bbffac3df1d2 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 20 Dec 2026 16:43:32 +0000
+Subject: [PATCH 33/34] Duo: outline the drop screen without a hold first
+
+The handle ignored a drag that moved within 100 ms of the touch, but the drop at
+the end still moved the app. So a quick drag moved it with no outline.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../wm/shell/windowdecor/DesktopModeTouchEventListener.java    | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeTouchEventListener.java b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeTouchEventListener.java
+index e6d3b0505cb2..a52616bcf7cf 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeTouchEventListener.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeTouchEventListener.java
+@@ -61,6 +61,7 @@ import com.android.wm.shell.desktopmode.DesktopUserRepositories;
+ import com.android.wm.shell.desktopmode.ShellDesktopState;
+ import com.android.wm.shell.desktopmode.common.ToggleTaskSizeInteraction;
+ import com.android.wm.shell.desktopmode.data.DesktopRepository;
++import com.android.wm.shell.shared.desktopmode.DuoAppHandle;
+ import com.android.wm.shell.transition.FocusTransitionObserver;
+ import com.android.wm.shell.windowdecor.DesktopModeWindowDecorViewModel.AppHandleMotionEventHandler;
+ import com.android.wm.shell.windowdecor.DesktopModeWindowDecorViewModel.CaptionTouchStatusListener;
+@@ -164,7 +165,9 @@ public class DesktopModeTouchEventListener
+         mTaskToken = taskInfo.token;
+         final int touchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
+         final long appHandleHoldToDragDuration =
++                // Duo: a drag that starts without a hold still drops the app, so outline it too.
+                 DesktopModeFlags.ENABLE_HOLD_TO_DRAG_APP_HANDLE.isTrue()
++                        && !DuoAppHandle.isEnabled(mContext)
+                         ? APP_HANDLE_HOLD_TO_DRAG_DURATION_MS : 0;
+         mHandleDragDetector = new DragDetector(this, appHandleHoldToDragDuration,
+                 touchSlop);
+-- 
+2.56.1
+

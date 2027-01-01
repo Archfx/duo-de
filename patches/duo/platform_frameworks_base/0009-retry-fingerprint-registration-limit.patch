@@ -79,7 +79,7 @@ index d2fc5190556e..1cc107ca94c7 100644
 +            fingerprintFailedRegistrationAttempts++;
 +
 +            if(fingerprintFailedRegistrationAttempts >= fingerprintMaxFailedRegistrationAttempts){
-+                sFingerprintHidlUnsupported = false;
++                sFingerprintHidlUnsupported = true;
 +            }
 +
 +            Slog.w(TAG, "HIDL fingerprint service unavailable. Permanently disabling framework lookups to prevent hwservicemanager spam.");

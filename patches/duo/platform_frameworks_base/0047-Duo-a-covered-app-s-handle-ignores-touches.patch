@@ -1,0 +1,98 @@
+From c5dcfc3e05c9abab42fc67c5399908fcb1ece2c0 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sun, 20 Dec 2026 16:44:59 +0000
+Subject: [PATCH] Duo: a covered app's handle ignores touches
+
+An app on one panel stays visible under an app that spans both, so its handle
+took the touch as well. Each handle cancelled the other's drag: no outline, no
+drop, and the covered app was brought forward.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../DesktopModeWindowDecoration.java           | 18 +++++++++++++++++-
+ .../viewholder/AppHandleViewHolder.kt          |  9 +++++++--
+ 2 files changed, 24 insertions(+), 3 deletions(-)
+
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java
+index f02145022bba..083ce0afaf88 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java
+@@ -16,6 +16,7 @@
+ 
+ package com.android.wm.shell.windowdecor;
+ 
++import static android.app.WindowConfiguration.ACTIVITY_TYPE_HOME;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+ import static android.app.WindowConfiguration.windowingModeToString;
+@@ -81,6 +82,7 @@ import android.window.TaskSnapshot;
+ import android.window.WindowContainerTransaction;
+ 
+ import com.android.internal.policy.DuoPanelGeometry;
++import com.android.internal.policy.DuoPanelPolicy;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.policy.DesktopModeCompatPolicy;
+ import com.android.internal.policy.SystemBarUtils;
+@@ -1022,9 +1024,21 @@ public class DesktopModeWindowDecoration extends WindowDecoration<WindowDecorLin
+         ));
+     }
+ 
++    /** Duo: a task on one panel stays visible under a task that spans both, so check for one. */
++    private boolean isCoveredBySpannedTask() {
++        if (!DuoPanelGeometry.isPanelTasksFeatureId(mTaskInfo.displayAreaFeatureId)) return false;
++        for (ActivityManager.RunningTaskInfo task : mTaskOrganizer.getRunningTasks(mTaskInfo.displayId)) {
++            if (task.displayAreaFeatureId == DuoPanelGeometry.spannedTasksFeatureId()
++                    && task.isVisible && task.getActivityType() != ACTIVITY_TYPE_HOME) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     private WindowDecorationViewHolder createViewHolder() {
+         if (mRelayoutParams.mLayoutResId == R.layout.desktop_mode_app_handle) {
+-            return mAppHandleViewHolderFactory.create(
++            final AppHandleViewHolder appHandle = mAppHandleViewHolderFactory.create(
+                     mResult.mRootView,
+                     mDecorWindowContext,
+                     mOnCaptionTouchListener,
+@@ -1033,6 +1047,8 @@ public class DesktopModeWindowDecoration extends WindowDecoration<WindowDecorLin
+                     mHandler,
+                     mDesktopModeUiEventLogger
+             );
++            if (DuoPanelPolicy.isEnabled()) appHandle.setCovered(this::isCoveredBySpannedTask);
++            return appHandle;
+         } else if (mRelayoutParams.mLayoutResId == R.layout.desktop_mode_app_header) {
+             return mAppHeaderViewHolderFactory.create(
+                     mResult.mRootView,
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt
+index 25a435cddf2b..8a912be29d92 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt
+@@ -100,6 +100,10 @@ class AppHandleViewHolder(
+     // above the status bar. The purpose of this View is to receive input intended for
+     // captionHandle.
+     private var statusBarInputLayer: AdditionalSystemViewContainer? = null
++
++    /** Duo: whether a spanned app covers this one, whose input layer then lies over its handle. */
++    var isCovered: () -> Boolean = { false }
++    private var ignoreGesture = false
+     // TODO: b/444730302 - remove config once status bar input layer can be removed for all devices
+     private val shouldAddStatusBarInputLayer =
+         !DesktopExperienceFlags.ENABLE_REMOVE_STATUS_BAR_INPUT_LAYER.isTrue ||
+@@ -230,9 +234,10 @@ class AppHandleViewHolder(
+         // a swipe down. Pilfer here to keep the gesture in handle alone.
+         view.setOnTouchListener { v, event ->
+             if (event.actionMasked == ACTION_DOWN) {
+-                inputManager.pilferPointers(v.viewRootImpl.inputToken)
++                ignoreGesture = isCovered()
++                if (!ignoreGesture) inputManager.pilferPointers(v.viewRootImpl.inputToken)
+             }
+-            captionHandle.dispatchTouchEvent(event)
++            if (!ignoreGesture) captionHandle.dispatchTouchEvent(event)
+             return@setOnTouchListener true
+         }
+         setupAppHandleA11y(view)
+-- 
+2.56.1
+
