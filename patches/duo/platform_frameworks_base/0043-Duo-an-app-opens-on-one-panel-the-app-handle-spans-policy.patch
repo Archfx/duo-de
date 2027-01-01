@@ -16,31 +16,17 @@ middle. Dropping it on a panel moves it there.
 - DuoPanelGeometry no longer needs android.jar, so its host test builds again.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
----
- .../internal/policy/DuoPanelGeometry.java     | 21 ++++++++-
- .../internal/policy/DuoPanelPolicy.java       | 40 +++++++++++++++++
- .../internal/policy/DuoPanelGeometryTest.java | 15 +++++++
- .../wm/shell/RootDisplayAreaOrganizer.java    |  6 +++
- .../desktopmode/DesktopTasksController.kt     | 15 ++++++-
- .../splitscreen/SplitScreenController.java    |  6 +++
- .../DesktopModeWindowDecorViewModel.java      | 43 +++++++++++++++++++
- .../DesktopModeWindowDecoration.java          |  7 +++
- .../caption/AppHandleController.kt            |  7 +++
- .../wm/DuoDisplayAreaPolicyProvider.java      | 38 ++++++++--------
- .../android/server/wm/LaunchParamsUtil.java   |  4 +-
- 11 files changed, 180 insertions(+), 22 deletions(-)
- create mode 100644 core/java/com/android/internal/policy/DuoPanelPolicy.java
 
 diff --git a/core/java/com/android/internal/policy/DuoPanelGeometry.java b/core/java/com/android/internal/policy/DuoPanelGeometry.java
-index ff55b7075766..5ae7c671e892 100644
+index 9956c05d2c7e..3ff4397f696a 100644
 --- a/core/java/com/android/internal/policy/DuoPanelGeometry.java
 +++ b/core/java/com/android/internal/policy/DuoPanelGeometry.java
 @@ -51,12 +51,29 @@ public final class DuoPanelGeometry {
       * policy registers); launchers pass it with ActivityOptions#setLaunchTaskDisplayAreaFeatureId.
       */
      public static int panelTasksFeatureId(int panel) {
--        return android.window.DisplayAreaOrganizer.FEATURE_VENDOR_FIRST + 2 + 2 * panel;
-+        return 10001 + 2 + 2 * panel;   // DisplayAreaOrganizer.FEATURE_VENDOR_FIRST; a literal keeps this host-testable
+-        return FEATURE_VENDOR_FIRST + 2 + 2 * panel;
++        return FEATURE_VENDOR_FIRST + 2 + 2 * panel;   // DisplayAreaOrganizer.FEATURE_VENDOR_FIRST; a literal keeps this host-testable
 +    }
 +
 +    /** True when the feature id is the task container of either panel. */
@@ -62,17 +48,17 @@ index ff55b7075766..5ae7c671e892 100644
  
      /** The task display area feature id of the spanned area: tasks there cover both panels and the hinge. */
      public static int spannedTasksFeatureId() {
--        return android.window.DisplayAreaOrganizer.FEATURE_DEFAULT_TASK_CONTAINER;
-+        return 1;   // DisplayAreaOrganizer.FEATURE_DEFAULT_TASK_CONTAINER
+-        return FEATURE_DEFAULT_TASK_CONTAINER;
++        return FEATURE_DEFAULT_TASK_CONTAINER;   // DisplayAreaOrganizer.FEATURE_DEFAULT_TASK_CONTAINER
      }
  
-     /** Physical panel width, hinge band width and panel height of a device, in natural orientation. */
+     // DisplayAreaOrganizer.FEATURE_VENDOR_FIRST and FEATURE_DEFAULT_TASK_CONTAINER. Literals so that this file has no
 diff --git a/core/java/com/android/internal/policy/DuoPanelPolicy.java b/core/java/com/android/internal/policy/DuoPanelPolicy.java
 new file mode 100644
-index 000000000000..acae6450a973
+index 000000000000..7a012c6a27c3
 --- /dev/null
 +++ b/core/java/com/android/internal/policy/DuoPanelPolicy.java
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,39 @@
 +/*
 + * Copyright (C) 2026 The Duo-DE Project
 + *
@@ -96,8 +82,8 @@ index 000000000000..acae6450a973
 +
 +/**
 + * Whether each Surface Duo panel is its own task area, so an app opens on one panel and only covers both when the
-+ * user spans it. On by default; {@code setprop persist.debug.phh.duo.panels 0} (or persist.sys.phh.duo.panels) and a
-+ * reboot turn it off. One switch for the window manager, the shell and the launcher, which must agree.
++ * user spans it. On by default; the switch in Treble Settings sets persist.sys.phh.duo.panels, read after a reboot.
++ * One switch for the window manager, the shell and the launcher, which must agree.
 + *
 + * @hide
 + */
@@ -105,19 +91,19 @@ index 000000000000..acae6450a973
 +    private DuoPanelPolicy() { }
 +
 +    // Read once per process, like the display area policy, so a change never applies to only half of the system.
-+    private static final boolean ENABLED = DuoPanelGeometry.forDevice(Build.DEVICE) != null
-+            && SystemProperties.getBoolean("persist.debug.phh.duo.panels",
-+                    SystemProperties.getBoolean("persist.sys.phh.duo.panels", true));
++        private static final boolean ENABLED = DuoPanelGeometry.forDevice(Build.DEVICE) != null
++            && SystemProperties.getBoolean("persist.sys.phh.duo.panels", true);
 +
 +    public static boolean isEnabled() {
 +        return ENABLED;
 +    }
 +}
+\ No newline at end of file
 diff --git a/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java b/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java
-index 8e0312e5ab12..ed58c4980ecd 100644
+index 0627bdd31cf7..7842672a6f01 100644
 --- a/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java
 +++ b/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java
-@@ -180,4 +180,19 @@ public class DuoPanelGeometryTest {
+@@ -207,4 +207,19 @@ public class DuoPanelGeometryTest {
          int[] back = DuoPanelGeometry.rotate(a, h, w, 3);
          assertArrayEquals(r, back);
      }
@@ -138,10 +124,10 @@ index 8e0312e5ab12..ed58c4980ecd 100644
 +    }
  }
 diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/RootDisplayAreaOrganizer.java b/libs/WindowManager/Shell/src/com/android/wm/shell/RootDisplayAreaOrganizer.java
-index d87725ccbd47..e13015b88c6d 100644
+index d87725ccbd47..02e662b64efc 100644
 --- a/libs/WindowManager/Shell/src/com/android/wm/shell/RootDisplayAreaOrganizer.java
 +++ b/libs/WindowManager/Shell/src/com/android/wm/shell/RootDisplayAreaOrganizer.java
-@@ -68,6 +68,12 @@ public class RootDisplayAreaOrganizer extends DisplayAreaOrganizer {
+@@ -61,6 +61,12 @@ public class RootDisplayAreaOrganizer extends DisplayAreaOrganizer {
          }
      }
  
@@ -151,42 +137,9 @@ index d87725ccbd47..e13015b88c6d 100644
 +        return mLeashes.get(displayId);
 +    }
 +
-     @Override
-     public void onDisplayAreaAppeared(@NonNull DisplayAreaInfo displayAreaInfo,
-             @NonNull SurfaceControl leash) {
-diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt
-index d7f0c7e0a0b4..506b0f434f6c 100644
---- a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt
-+++ b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt
-@@ -87,6 +87,7 @@ import android.window.TransitionInfo.Change
- import android.window.TransitionRequestInfo
- import android.window.WindowContainerTransaction
- import androidx.annotation.BinderThread
-+import com.android.internal.policy.DuoPanelPolicy
- import com.android.app.tracing.traceSection
- import com.android.internal.annotations.VisibleForTesting
- import com.android.internal.jank.Cuj.CUJ_DESKTOP_MODE_ENTER_APP_HANDLE_DRAG_HOLD
-@@ -5877,8 +5878,18 @@ class DesktopTasksController(
-         dragStartState: DragStartState,
-         type: IndicatorType,
-     ) {
--        getOrCreateVisualIndicator(taskInfo, taskSurface, dragStartState)
--            .updateIndicatorWithType(type)
-+        val indicator = getOrCreateVisualIndicator(taskInfo, taskSurface, dragStartState)
-+        if (DuoPanelPolicy.isEnabled()) {
-+            // The default task area is under the panels, so the outline has to hang off the display
-+            // root. Its surface is created asynchronously: repeat until it is there.
-+            splitScreenController.getDisplayRootLeash(taskInfo.displayId)?.let { root ->
-+                SurfaceControl.Transaction().use { t ->
-+                    indicator.reparentLeash(t, root)
-+                    t.apply()
-+                }
-+            }
-+        }
-+        indicator.updateIndicatorWithType(type)
-     }
- 
-     @VisibleForTesting
+     public void attachToDisplayArea(int displayId, SurfaceControl.Builder b) {
+         final SurfaceControl sc = mLeashes.get(displayId);
+         if (sc != null) {
 diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitScreenController.java b/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitScreenController.java
 index e0f1f01468a4..4c8932d37bff 100644
 --- a/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitScreenController.java
@@ -205,7 +158,7 @@ index e0f1f01468a4..4c8932d37bff 100644
      public void switchSplitPosition(String reason) {
          if (isSplitScreenVisible()) {
 diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
-index bb094e9465a5..269f2a3dcfac 100644
+index bb094e9465a5..be08a4fb9de5 100644
 --- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
 +++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
 @@ -43,6 +43,7 @@ import static com.android.wm.shell.shared.split.SplitScreenConstants.SPLIT_POSIT
@@ -216,14 +169,14 @@ index bb094e9465a5..269f2a3dcfac 100644
  import android.app.ActivityManager;
  import android.app.ActivityManager.RunningTaskInfo;
  import android.app.ActivityOptions;
-@@ -62,6 +63,7 @@ import android.os.IBinder;
+@@ -59,6 +60,7 @@ import android.hardware.input.InputManager;
+ import android.net.Uri;
+ import android.os.Handler;
+ import android.os.IBinder;
++import android.util.Log;
  import android.os.Looper;
  import android.os.RemoteException;
  import android.os.UserHandle;
-+import android.util.Log;
- import android.util.SparseArray;
- import android.view.Choreographer;
- import android.view.IWindowManager;
 @@ -83,6 +85,8 @@ import android.window.WindowContainerTransaction;
  import androidx.annotation.Nullable;
  import androidx.annotation.OptIn;
@@ -344,7 +297,7 @@ index a47652946a7a..68ece1f727fd 100644
              splitScreenController.getSplitPosition(taskInfo.taskId) ==
                  SPLIT_POSITION_BOTTOM_OR_RIGHT
 diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
-index 47a5011084f2..4d8d2ee215dd 100644
+index b30561bc182d..87d14a75fae5 100644
 --- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
 +++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
 @@ -24,15 +24,14 @@ import static android.window.DisplayAreaOrganizer.FEATURE_VENDOR_FIRST;
@@ -357,14 +310,14 @@ index 47a5011084f2..4d8d2ee215dd 100644
  import android.os.Build;
 -import android.os.SystemProperties;
  import android.util.Slog;
- import android.view.SurfaceControl;
+ import android.view.WindowInsets;
  
  import com.android.internal.policy.DuoPanelGeometry;
 +import com.android.internal.policy.DuoPanelPolicy;
  import com.android.server.wm.DisplayAreaPolicyBuilder.HierarchyBuilder;
  
  import java.util.ArrayList;
-@@ -44,9 +43,9 @@ import java.util.List;
+@@ -44,9 +43,10 @@ import java.util.List;
   * launched into a panel gets a plain panel-sized (1344x1892) configuration and never sees the hinge. Home and spanned
   * apps stay in the default TaskDisplayArea that covers the whole display.
   *
@@ -374,23 +327,14 @@ index 47a5011084f2..4d8d2ee215dd 100644
 + * Selected with the device specific {@code config_deviceSpecificDisplayAreaPolicyProvider}. On by
 + * default, see {@link DuoPanelPolicy} for the switch (read once, reboot to change); with it off, or on a device that is
 + * not a Surface Duo, the platform default policy is built.
++                || !DuoPanelPolicy.isEnabled()) {
   */
  public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider {
      private static final String TAG = "DuoDisplayAreaPolicy";
-@@ -69,7 +68,7 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
-             RootDisplayArea root, DisplayArea.Tokens imeContainer) {
-         final DuoPanelGeometry.Spec spec = DuoPanelGeometry.forDevice(Build.DEVICE);
-         if (spec == null || !content.isDefaultDisplay
--                || !panelsEnabled()) {
-+                || !DuoPanelPolicy.isEnabled()) {
-             return new DisplayAreaPolicy.DefaultProvider().instantiate(
-                     wmService, content, root, imeContainer);
-         }
-@@ -95,12 +94,6 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
-                 .build(wmService);
+@@ -96,11 +96,6 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
      }
  
--    /** persist.sys.phh.duo.panels, or persist.debug.phh.duo.panels which adb shell may set (spike convenience). */
+     /** persist.sys.phh.duo.panels, or persist.debug.phh.duo.panels which adb shell may set (spike convenience). */
 -    private static boolean panelsEnabled() {
 -        return SystemProperties.getBoolean("persist.sys.phh.duo.panels", false)
 -                || SystemProperties.getBoolean("persist.debug.phh.duo.panels", false);
@@ -399,7 +343,7 @@ index 47a5011084f2..4d8d2ee215dd 100644
      /**
       * Home on a panel: hides every root task of the panel that holds the focused root task, so home (which is
       * transparent where it has no icon) shows through on that panel only and the other panel keeps its app. Hidden
-@@ -227,8 +220,9 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+@@ -519,8 +514,9 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
       * The panel a launch should go to, from where the user tapped. A launcher passes the on-screen rectangle of the
       * tapped icon as the intent's source bounds; the panel containing it gets the new task, so an icon on the left
       * opens its app on the left screen and one on the right on the right, whichever launcher is home (no launcher
@@ -411,23 +355,22 @@ index 47a5011084f2..4d8d2ee215dd 100644
       */
      @Nullable
      static TaskDisplayArea panelForLaunch(DisplayContent dc, @Nullable ActivityRecord source,
-@@ -237,9 +231,8 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+@@ -529,9 +525,9 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
          // An app that already has a task is moved to / kept on the tapped panel; without this the platform falls back
          // to the launcher's task area and pulls the task out of its panel into the spanned area.
          if (existingTask != null && !existingTask.isActivityTypeStandard()) return null;
 -        if (source == null || !source.isActivityTypeHome()) return null;
--        final Rect sb = record.intent.getSourceBounds();
--        if (sb == null || !record.intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return null;
 +        if (!record.isActivityTypeStandardOrUndefined()) return null;
 +        if (source != null && !source.isActivityTypeHome()) return null;
+         final Rect sb = record.intent.getSourceBounds();
+-        if (sb == null || !record.intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return null;
          final TaskDisplayArea first = dc.getItemFromTaskDisplayAreas(
                  tda -> tda.mFeatureId == FEATURE_PANEL_0_TASKS ? tda : null);
          final TaskDisplayArea second = dc.getItemFromTaskDisplayAreas(
-@@ -248,6 +241,17 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+@@ -540,6 +536,16 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
          final Rect b0 = first.getBounds();
          final Rect b1 = second.getBounds();
          if (b0.equals(b1) || b0.isEmpty() || b1.isEmpty()) return null;   // single panel posture or unknown size
-+        final Rect sb = record.intent.getSourceBounds();
 +        if (sb == null) {
 +            if (existingTask != null) {
 +                final TaskDisplayArea current = existingTask.getDisplayArea();
@@ -442,20 +385,16 @@ index 47a5011084f2..4d8d2ee215dd 100644
          final int y = sb.centerY();
          final boolean in0 = b0.contains(x, y);
 diff --git a/services/core/java/com/android/server/wm/LaunchParamsUtil.java b/services/core/java/com/android/server/wm/LaunchParamsUtil.java
-index f3e7687c024a..bab69409335f 100644
+index f3e7687c024a..2a387a56f4f7 100644
 --- a/services/core/java/com/android/server/wm/LaunchParamsUtil.java
 +++ b/services/core/java/com/android/server/wm/LaunchParamsUtil.java
-@@ -330,7 +330,9 @@ class LaunchParamsUtil {
+@@ -330,7 +330,8 @@ class LaunchParamsUtil {
  
          // Duo two panel policy: a launcher icon opens its app on the panel it was tapped on. A launcher that only names
          // the display (Launcher3 does for its app drawer) has not picked a task area on it, so the panel still applies.
 -        if (taskDisplayArea == null || duoDisplayIdOnly) {
-+        // A launch into a given root task (split screen) has its place already.
 +        if ((taskDisplayArea == null || duoDisplayIdOnly)
-+                && (options == null || options.getLaunchRootTask() == null)) {
++            && (options == null || options.getLaunchRootTask() == null)) {
              final TaskDisplayArea panel = DuoDisplayAreaPolicyProvider.panelForLaunch(
                      supervisor.mRootWindowContainer.getDefaultDisplay(), source, activityRecord, task);
              if (panel != null) {
--- 
-2.56.1
-
