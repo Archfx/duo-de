@@ -1,0 +1,56 @@
+From d8ca19e5da586498faf6378be52f6f083727bc14 Mon Sep 17 00:00:00 2001
+From: Keloran <keloran@chewedfeed.com>
+Date: Sat, 5 Dec 2026 22:27:59 +0000
+Subject: [PATCH 26/26] Duo: the keyboard keeps to its screen
+
+The keyboard insets reached every window on the display: an app on one
+screen made room for a keyboard on the other, or for the keyboard of an app
+minimized meanwhile (OneNote laid out over 1072 of 1892 px). A window only
+gets IME insets now while the window typed into is visible on its screen.
+
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+index 9dff53c358e2..c992082019f3 100644
+--- a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -216,6 +216,18 @@ public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider
+         return tda.getRootTask(t -> t.isActivityTypeStandard() && t.isVisibleRequested()) != null;
+     }
+ 
++    /**
++     * The keyboard takes room on one screen only: that of the window typed into, while it is visible. A window on the
++     * other screen (or any window once the typed-into app is minimized) must not shrink for it.
++     */
++    static boolean imeNotOnScreenOf(WindowState w) {
++        if (!sActive || w.mDisplayContent == null) return false;
++        final InputTarget input = w.mDisplayContent.getImeInputTarget();
++        final WindowState typedInto = input != null ? input.getWindowState() : null;
++        if (typedInto == null || typedInto == w) return false;
++        return !typedInto.isVisible() || typedInto.getRootDisplayArea() != w.getRootDisplayArea();
++    }
++
+     static void minimizeFocusedPanel(DisplayContent display) {
+         if (display == null || sFocusChange || sTransientStart) return;
+         final TaskDisplayArea panelTasks = panelForHome(display);
+diff --git a/services/core/java/com/android/server/wm/InsetsPolicy.java b/services/core/java/com/android/server/wm/InsetsPolicy.java
+index 0a92eea02bc7..133750fae992 100644
+--- a/services/core/java/com/android/server/wm/InsetsPolicy.java
++++ b/services/core/java/com/android/server/wm/InsetsPolicy.java
+@@ -517,6 +517,18 @@ class InsetsPolicy {
+                 state.addSource(navSource);
+             }
+             return state;
++        } else if (DuoDisplayAreaPolicyProvider.imeNotOnScreenOf(w)) {
++            // Duo two panel policy: the keyboard belongs to the screen of the window typed into
++            final InsetsSource originalImeSource = originalState.peekSource(ID_IME);
++            if (originalImeSource != null && originalImeSource.isVisible()) {
++                final InsetsState state = copyState
++                        ? new InsetsState(originalState)
++                        : originalState;
++                final InsetsSource imeSource = new InsetsSource(originalImeSource);
++                imeSource.setVisible(false);
++                state.addSource(imeSource);
++                return state;
++            }
+         } else if (w.mImeInsetsConsumed) {
+             // Set the IME source (if there is one) to be invisible if it has been consumed.
+             final InsetsSource originalImeSource = originalState.peekSource(ID_IME);
